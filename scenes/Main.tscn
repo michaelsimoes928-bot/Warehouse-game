@@ -1,0 +1,440 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://scripts/Main.gd" id="1_main_script"]
+[ext_resource type="Script" path="res://scripts/Shelf.gd" id="2_shelf_script"]
+[ext_resource type="Script" path="res://scripts/PushCart.gd" id="3_cart_script"]
+[ext_resource type="Script" path="res://scripts/Player.gd" id="4_player_script"]
+[ext_resource type="PackedScene" path="res://scenes/Box.tscn" id="5_box_scene"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_floor"]
+size = Vector2(1280, 120)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_slot"]
+size = Vector2(72, 56)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_cart"]
+size = Vector2(156, 128)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_player"]
+size = Vector2(36, 80)
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_main_script")
+
+[node name="Background" type="ColorRect" parent="."]
+offset_right = 1280.0
+offset_bottom = 720.0
+mouse_filter = 2
+color = Color(0.12, 0.14, 0.18, 1)
+
+[node name="Floor" type="StaticBody2D" parent="."]
+position = Vector2(640, 660)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Floor"]
+shape = SubResource("RectangleShape2D_floor")
+
+[node name="FloorRect" type="ColorRect" parent="Floor"]
+offset_left = -640.0
+offset_top = -60.0
+offset_right = 640.0
+offset_bottom = 60.0
+mouse_filter = 2
+color = Color(0.22, 0.24, 0.28, 1)
+
+[node name="FloorTopEdge" type="ColorRect" parent="Floor"]
+offset_left = -640.0
+offset_top = -60.0
+offset_right = 640.0
+offset_bottom = -56.0
+mouse_filter = 2
+color = Color(0.36, 0.4, 0.46, 1)
+
+[node name="InboundDockZone" type="Node2D" parent="."]
+
+[node name="ZoneRect" type="ColorRect" parent="InboundDockZone"]
+offset_left = 60.0
+offset_top = 340.0
+offset_right = 320.0
+offset_bottom = 600.0
+mouse_filter = 2
+color = Color(0.18, 0.34, 0.56, 0.22)
+
+[node name="ZoneLabel" type="Label" parent="InboundDockZone"]
+offset_left = 60.0
+offset_top = 348.0
+offset_right = 320.0
+offset_bottom = 374.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.68, 0.84, 1, 0.9)
+theme_override_font_sizes/font_size = 15
+text = "INBOUND DOCK"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="PalletVisual" type="ColorRect" parent="InboundDockZone"]
+offset_left = 126.0
+offset_top = 580.0
+offset_right = 254.0
+offset_bottom = 600.0
+mouse_filter = 2
+color = Color(0.55, 0.35, 0.18, 1)
+
+[node name="PalletLabel" type="Label" parent="InboundDockZone"]
+offset_left = 126.0
+offset_top = 581.0
+offset_right = 254.0
+offset_bottom = 599.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.95, 0.88, 0.78, 0.95)
+theme_override_font_sizes/font_size = 11
+text = "PALLET"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Shelf" type="Node2D" parent="."]
+position = Vector2(640, 600)
+script = ExtResource("2_shelf_script")
+
+[node name="LeftPost" type="ColorRect" parent="Shelf"]
+offset_left = -146.0
+offset_top = -220.0
+offset_right = -134.0
+mouse_filter = 2
+color = Color(0.42, 0.46, 0.52, 1)
+
+[node name="RightPost" type="ColorRect" parent="Shelf"]
+offset_left = 134.0
+offset_top = -220.0
+offset_right = 146.0
+mouse_filter = 2
+color = Color(0.42, 0.46, 0.52, 1)
+
+[node name="LowerDeck" type="ColorRect" parent="Shelf"]
+offset_left = -146.0
+offset_top = -36.0
+offset_right = 146.0
+offset_bottom = -24.0
+mouse_filter = 2
+color = Color(0.54, 0.58, 0.64, 1)
+
+[node name="UpperDeck" type="ColorRect" parent="Shelf"]
+offset_left = -146.0
+offset_top = -124.0
+offset_right = 146.0
+offset_bottom = -112.0
+mouse_filter = 2
+color = Color(0.54, 0.58, 0.64, 1)
+
+[node name="TopBeam" type="ColorRect" parent="Shelf"]
+offset_left = -146.0
+offset_top = -220.0
+offset_right = 146.0
+offset_bottom = -208.0
+mouse_filter = 2
+color = Color(0.42, 0.46, 0.52, 1)
+
+[node name="ShelfLabel" type="Label" parent="Shelf"]
+offset_left = -146.0
+offset_top = -248.0
+offset_right = 146.0
+offset_bottom = -222.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.84, 0.88, 0.94, 0.95)
+theme_override_font_sizes/font_size = 15
+text = "STORAGE SHELF"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Slots" type="Node2D" parent="Shelf"]
+
+[node name="Slot0" type="Area2D" parent="Shelf/Slots"]
+position = Vector2(-84, -60)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Shelf/Slots/Slot0"]
+shape = SubResource("RectangleShape2D_slot")
+
+[node name="Highlight" type="ColorRect" parent="Shelf/Slots/Slot0"]
+offset_left = -36.0
+offset_top = -28.0
+offset_right = 36.0
+offset_bottom = 28.0
+mouse_filter = 2
+color = Color(0.28, 0.5, 0.72, 0.3)
+
+[node name="Slot1" type="Area2D" parent="Shelf/Slots"]
+position = Vector2(0, -60)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Shelf/Slots/Slot1"]
+shape = SubResource("RectangleShape2D_slot")
+
+[node name="Highlight" type="ColorRect" parent="Shelf/Slots/Slot1"]
+offset_left = -36.0
+offset_top = -28.0
+offset_right = 36.0
+offset_bottom = 28.0
+mouse_filter = 2
+color = Color(0.28, 0.5, 0.72, 0.3)
+
+[node name="Slot2" type="Area2D" parent="Shelf/Slots"]
+position = Vector2(84, -60)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Shelf/Slots/Slot2"]
+shape = SubResource("RectangleShape2D_slot")
+
+[node name="Highlight" type="ColorRect" parent="Shelf/Slots/Slot2"]
+offset_left = -36.0
+offset_top = -28.0
+offset_right = 36.0
+offset_bottom = 28.0
+mouse_filter = 2
+color = Color(0.28, 0.5, 0.72, 0.3)
+
+[node name="Slot3" type="Area2D" parent="Shelf/Slots"]
+position = Vector2(-84, -148)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Shelf/Slots/Slot3"]
+shape = SubResource("RectangleShape2D_slot")
+
+[node name="Highlight" type="ColorRect" parent="Shelf/Slots/Slot3"]
+offset_left = -36.0
+offset_top = -28.0
+offset_right = 36.0
+offset_bottom = 28.0
+mouse_filter = 2
+color = Color(0.28, 0.5, 0.72, 0.3)
+
+[node name="Slot4" type="Area2D" parent="Shelf/Slots"]
+position = Vector2(0, -148)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Shelf/Slots/Slot4"]
+shape = SubResource("RectangleShape2D_slot")
+
+[node name="Highlight" type="ColorRect" parent="Shelf/Slots/Slot4"]
+offset_left = -36.0
+offset_top = -28.0
+offset_right = 36.0
+offset_bottom = 28.0
+mouse_filter = 2
+color = Color(0.28, 0.5, 0.72, 0.3)
+
+[node name="Slot5" type="Area2D" parent="Shelf/Slots"]
+position = Vector2(84, -148)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Shelf/Slots/Slot5"]
+shape = SubResource("RectangleShape2D_slot")
+
+[node name="Highlight" type="ColorRect" parent="Shelf/Slots/Slot5"]
+offset_left = -36.0
+offset_top = -28.0
+offset_right = 36.0
+offset_bottom = 28.0
+mouse_filter = 2
+color = Color(0.28, 0.5, 0.72, 0.3)
+
+[node name="OutboundDockZone" type="Node2D" parent="."]
+
+[node name="ZoneRect" type="ColorRect" parent="OutboundDockZone"]
+offset_left = 960.0
+offset_top = 340.0
+offset_right = 1220.0
+offset_bottom = 600.0
+mouse_filter = 2
+color = Color(0.18, 0.52, 0.34, 0.22)
+
+[node name="ZoneLabel" type="Label" parent="OutboundDockZone"]
+offset_left = 960.0
+offset_top = 348.0
+offset_right = 1220.0
+offset_bottom = 374.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.64, 0.95, 0.76, 0.9)
+theme_override_font_sizes/font_size = 15
+text = "OUTBOUND DOCK"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="StagingPad" type="ColorRect" parent="OutboundDockZone"]
+offset_left = 975.0
+offset_top = 594.0
+offset_right = 1205.0
+offset_bottom = 600.0
+mouse_filter = 2
+color = Color(0.26, 0.68, 0.44, 0.85)
+
+[node name="PushCart" type="Area2D" parent="."]
+z_index = 8
+position = Vector2(380, 580)
+script = ExtResource("3_cart_script")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="PushCart"]
+position = Vector2(0, -44)
+shape = SubResource("RectangleShape2D_cart")
+
+[node name="DeckRect" type="ColorRect" parent="PushCart"]
+offset_left = -74.0
+offset_top = -12.0
+offset_right = 74.0
+offset_bottom = 4.0
+mouse_filter = 2
+color = Color(0.86, 0.56, 0.16, 1)
+
+[node name="HandleRect" type="ColorRect" parent="PushCart"]
+offset_left = -74.0
+offset_top = -54.0
+offset_right = -64.0
+offset_bottom = -12.0
+mouse_filter = 2
+color = Color(0.68, 0.72, 0.78, 1)
+
+[node name="HandleGrip" type="ColorRect" parent="PushCart"]
+offset_left = -84.0
+offset_top = -56.0
+offset_right = -64.0
+offset_bottom = -48.0
+mouse_filter = 2
+color = Color(0.32, 0.36, 0.42, 1)
+
+[node name="WheelLeft" type="ColorRect" parent="PushCart"]
+offset_left = -58.0
+offset_top = 4.0
+offset_right = -42.0
+offset_bottom = 20.0
+mouse_filter = 2
+color = Color(0.14, 0.15, 0.18, 1)
+
+[node name="WheelRight" type="ColorRect" parent="PushCart"]
+offset_left = 42.0
+offset_top = 4.0
+offset_right = 58.0
+offset_bottom = 20.0
+mouse_filter = 2
+color = Color(0.14, 0.15, 0.18, 1)
+
+[node name="CartLabel" type="Label" parent="PushCart"]
+offset_left = -95.0
+offset_top = 24.0
+offset_right = 95.0
+offset_bottom = 46.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.95, 0.88, 0.72, 0.95)
+theme_override_font_sizes/font_size = 12
+text = "Cart 0/45 kg"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Player" type="CharacterBody2D" parent="."]
+z_index = 15
+position = Vector2(288, 560)
+script = ExtResource("4_player_script")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Player"]
+shape = SubResource("RectangleShape2D_player")
+
+[node name="BodyRect" type="ColorRect" parent="Player"]
+offset_left = -18.0
+offset_top = -16.0
+offset_right = 18.0
+offset_bottom = 40.0
+mouse_filter = 2
+color = Color(0.24, 0.54, 0.92, 1)
+
+[node name="HeadRect" type="ColorRect" parent="Player"]
+offset_left = -12.0
+offset_top = -40.0
+offset_right = 12.0
+offset_bottom = -16.0
+mouse_filter = 2
+color = Color(0.88, 0.82, 0.72, 1)
+
+[node name="FacingRect" type="ColorRect" parent="Player"]
+offset_left = 10.0
+offset_top = -34.0
+offset_right = 18.0
+offset_bottom = -26.0
+mouse_filter = 2
+color = Color(0.12, 0.16, 0.22, 1)
+
+[node name="HoldPoint" type="Marker2D" parent="Player"]
+position = Vector2(36, -14)
+
+[node name="Boxes" type="Node2D" parent="."]
+
+[node name="Box1" parent="Boxes" instance=ExtResource("5_box_scene")]
+position = Vector2(190, 556)
+box_id = "B1"
+
+[node name="Box2" parent="Boxes" instance=ExtResource("5_box_scene")]
+position = Vector2(190, 508)
+box_id = "B2"
+
+[node name="Box3" parent="Boxes" instance=ExtResource("5_box_scene")]
+position = Vector2(190, 460)
+box_id = "B3"
+
+[node name="WalkMarker" type="ColorRect" parent="."]
+visible = false
+z_index = 5
+offset_right = 12.0
+offset_bottom = 4.0
+mouse_filter = 2
+color = Color(0.95, 0.85, 0.3, 0.9)
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="TopPanel" type="PanelContainer" parent="HUD"]
+offset_left = 16.0
+offset_top = 12.0
+offset_right = 1264.0
+offset_bottom = 96.0
+
+[node name="MarginContainer" type="MarginContainer" parent="HUD/TopPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 8
+
+[node name="VBoxContainer" type="VBoxContainer" parent="HUD/TopPanel/MarginContainer"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="TopRow" type="HBoxContainer" parent="HUD/TopPanel/MarginContainer/VBoxContainer"]
+layout_mode = 2
+
+[node name="StatsLabel" type="Label" parent="HUD/TopPanel/MarginContainer/VBoxContainer/TopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 16
+text = "Held: None (0/25 kg)  |  Cart: 0/45 kg (Released)  |  Speed: 260 px/s"
+
+[node name="ButtonRow" type="HBoxContainer" parent="HUD/TopPanel/MarginContainer/VBoxContainer/TopRow"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="ReleaseCartButton" type="Button" parent="HUD/TopPanel/MarginContainer/VBoxContainer/TopRow/ButtonRow"]
+layout_mode = 2
+disabled = true
+text = "Release Cart"
+
+[node name="DropBoxButton" type="Button" parent="HUD/TopPanel/MarginContainer/VBoxContainer/TopRow/ButtonRow"]
+layout_mode = 2
+disabled = true
+text = "Drop Held Box"
+
+[node name="StatusLabel" type="Label" parent="HUD/TopPanel/MarginContainer/VBoxContainer"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.88, 0.55, 1)
+theme_override_font_sizes/font_size = 14
+text = "Click the top inbound box to pick it up, or click the floor to walk."
+
+[node name="ControlsHint" type="Label" parent="HUD"]
+offset_left = 20.0
+offset_top = 684.0
+offset_right = 1260.0
+offset_bottom = 708.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.75, 0.8, 0.86, 0.8)
+theme_override_font_sizes/font_size = 13
+text = "Controls: Click floor to walk  |  Click top inbound box or any shelf box to pick up  |  Click cart or shelf slot to transfer  |  Click cart empty-handed to push"
+horizontal_alignment = 1
+vertical_alignment = 1
