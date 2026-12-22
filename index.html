@@ -85,11 +85,15 @@
         <h2 id="shop-title" class="text-lg sm:text-xl font-bold text-[var(--foreground)]">Shift 1 Complete!</h2>
         <div id="shop-breakdown" class="text-xs sm:text-sm bg-[var(--background)] border border-[var(--card-border)] rounded-xl p-2.5 space-y-1 text-left font-mono">
           <div class="flex justify-between">
-            <span class="text-[var(--muted-foreground)]">Orders Shipped</span>
+            <span class="text-[var(--muted-foreground)]">Rush Orders Shipped</span>
             <span id="bd-orders" class="text-[var(--success)]">0 (+$0)</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-[var(--muted-foreground)]">Unshelved Box Penalty (-$10 ea)</span>
+            <span class="text-[var(--muted-foreground)]">Stocked Rack Bonus (+$5 ea)</span>
+            <span id="bd-storage" class="text-[var(--success)]">0 (+$0)</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[var(--muted-foreground)]">Unshelved Penalty (-$10 ea)</span>
             <span id="bd-penalty" class="text-[var(--error)]">0 (-$0)</span>
           </div>
           <div class="flex justify-between border-t border-[var(--card-border)] pt-1 font-bold">
@@ -270,11 +274,15 @@
       const CART_COSTS     = [0, 90, 140, 200];
 
       const UNSHELVED_PENALTY_PER_BOX = 10;
+      const STORAGE_BONUS_PER_BOX = 5;
       const SHIFT_DURATION_BASE = 120;
-      const AUTO_DELIVERY_INTERVAL = 30;
+      const AUTO_DELIVERY_INTERVAL = 24;
       const EMPTY_PALLET_MIN_WAIT = 8;
       const MANUAL_DELIVERY_COOLDOWN = 8;
-      const ORDER_REFILL_INTERVAL = 7;
+      const MAX_ACTIVE_INVOICES = 2;
+      const FIRST_ORDER_DELAY = 20;
+      const ORDER_INTERVAL_MIN = 34;
+      const ORDER_INTERVAL_MAX = 46;
 
       // ─── Web Audio Synthesizer ─────────────────────────────────────────────
       let audioCtx = null;
@@ -310,6 +318,7 @@
         pick:     () => playTone(380, 0.08, 'triangle', 0.09),
         place:    () => playTone(240, 0.09, 'triangle', 0.09),
         invoice:  () => { playTone(460, 0.06, 'sine', 0.08); playTone(620, 0.08, 'sine', 0.08, 0.05); },
+        alert:    () => { playTone(660, 0.09, 'sine', 0.09); playTone(880, 0.14, 'sine', 0.10, 0.09); },
         check:    () => { playTone(540, 0.08, 'triangle', 0.09); playTone(720, 0.10, 'triangle', 0.09, 0.06); },
         cart:     () => { playTone(280, 0.06, 'square', 0.05); playTone(360, 0.07, 'square', 0.05, 0.05); },
         forklift: () => { playTone(165, 0.10, 'sawtooth', 0.05); playTone(220, 0.12, 'triangle', 0.06, 0.06); },
@@ -329,6 +338,8 @@
         warnedEndOfShift: false,
         cash: 0,
         shiftOrderEarnings: 0,
+        shiftStorageBonus: 0,
+        shiftShelvedCount: 0,
         shiftPenalty: 0,
         shiftUnshelvedCount: 0,
         shiftOrdersCompleted: 0,
@@ -343,13 +354,13 @@
 
         nextBoxSeq: 1,
         nextOrderId: 1,
-        orderSpawnCooldown: ORDER_REFILL_INTERVAL,
+        orderSpawnCooldown: FIRST_ORDER_DELAY,
         autoDeliveryTimer: AUTO_DELIVERY_INTERVAL,
         timeSinceLastDelivery: 0,
         manualDeliveryCooldown: 0,
         outboundFlash: 0,
         clockPulse: 0,
-        statusMessage: 'Tap an invoice near Outbound to assign a pick order!',
+        statusMessage: 'Stock your racks first! Rare high-pay rush orders will arrive soon.',
 
         player: {
           x: 274,
@@ -430,6 +441,7 @@
       const shopModal = document.getElementById('shop-modal');
       const shopTitle = document.getElementById('shop-title');
       const bdOrders = document.getElementById('bd-orders');
+      const bdStorage = document.getElementById('bd-storage');
       const bdPenalty = document.getElementById('bd-penalty');
       const shopCash = document.getElementById('shop-cash');
 
@@ -638,26 +650,34 @@
         return -1;
       }
 
-      function spawnOrder() {
+      function spawnOrder(announce = true) {
+        if (state.orders.length >= MAX_ACTIVE_INVOICES) return null;
         const slotIndex = findFreeInvoiceSlot();
         if (slotIndex === -1) return null;
 
-        const preferred = getStockedShelfSkus();
+        // Strongly favor SKUs already organized on your racks so maximizing storage pays off!
+        const shelfPool = getStockedShelfSkus();
+        const warehousePool = state.boxes.filter(b => !b.shipping).map(b => b.sku);
         const maxItems = state.shiftNumber === 1 ? 2 : Math.min(3, 1 + state.shiftNumber);
         const itemCount = randInt(1, maxItems);
         const items = [];
         for (let i = 0; i < itemCount; i++) {
           let sku;
-          if (i === 0 && preferred.length > 0 && Math.random() < 0.55) {
-            sku = preferred[randInt(0, preferred.length - 1)];
+          if (shelfPool.length > 0 && Math.random() < 0.75) {
+            const pickIdx = randInt(0, shelfPool.length - 1);
+            sku = shelfPool.splice(pickIdx, 1)[0];
+          } else if (warehousePool.length > 0 && Math.random() < 0.65) {
+            const pickIdx = randInt(0, warehousePool.length - 1);
+            sku = warehousePool.splice(pickIdx, 1)[0];
           } else {
             sku = SKU_LIST[randInt(0, SKU_LIST.length - 1)];
           }
           items.push({ sku, checked: false, boxRef: null });
         }
 
-        const baseTime = Math.max(55, 75 - (state.shiftNumber - 1) * 4) + (itemCount - 1) * 20;
-        const payout = 35 * itemCount + (itemCount - 1) * 15 + (state.shiftNumber - 1) * 5;
+        // Snappy ASAP timer + high rare-order payout!
+        const baseTime = Math.max(26, 34 - (state.shiftNumber - 1) * 2) + (itemCount - 1) * 14;
+        const payout = 55 * itemCount + (itemCount - 1) * 20 + (state.shiftNumber - 1) * 10;
 
         const order = {
           id: state.nextOrderId++,
@@ -670,6 +690,13 @@
           completingTimer: 0,
         };
         state.orders.push(order);
+
+        if (announce) {
+          sfx.alert();
+          const spot = INVOICE_SPOTS[slotIndex];
+          addFloater(spot.x, spot.y - 46, `RUSH ORDER +$${payout}!`, '#fbbf24');
+          setStatus(`RUSH INVOICE #${order.id} arrived (+$${payout}, ${Math.round(baseTime)}s)! Tap it beside Outbound ASAP!`);
+        }
         return order;
       }
 
@@ -742,7 +769,7 @@
           if (bi !== -1) state.boxes.splice(bi, 1);
         }
 
-        const speedBonus = (order.timeLeft / order.maxTime >= 0.45) ? Math.round(order.payout * 0.25) : 0;
+        const speedBonus = (order.timeLeft / order.maxTime >= 0.40) ? Math.round(order.payout * 0.35) : 0;
         const totalEarn = order.payout + speedBonus + heavyBonus;
         state.cash += totalEarn;
         state.shiftOrderEarnings += totalEarn;
@@ -754,10 +781,10 @@
         if (state.activeOrderId === order.id) state.activeOrderId = null;
 
         addFloater(1110, FLOOR_Y - 110, `PAID +$${totalEarn}!`, '#4ade80');
-        const extras = (speedBonus > 0 ? ` +$${speedBonus} fast!` : '') +
+        const extras = (speedBonus > 0 ? ` +$${speedBonus} ASAP!` : '') +
                        (heavyBonus > 0 ? ` +$${heavyBonus} heavy★!` : '');
-        setStatus(`Order #${order.id} paid +$${order.payout}${extras}! Tap another invoice to pick.`);
-        state.orderSpawnCooldown = Math.min(state.orderSpawnCooldown, 3.0);
+        setStatus(`Order #${order.id} paid +$${order.payout}${extras}! Stock up your racks while awaiting the next order.`);
+        state.orderSpawnCooldown = Math.max(state.orderSpawnCooldown, randInt(24, 34));
         refreshHUD();
       }
 
@@ -1324,6 +1351,8 @@
         state.shiftTimeLeft = SHIFT_DURATION_BASE + (num - 1) * 10;
         state.warnedEndOfShift = false;
         state.shiftOrderEarnings = 0;
+        state.shiftStorageBonus = 0;
+        state.shiftShelvedCount = 0;
         state.shiftPenalty = 0;
         state.shiftUnshelvedCount = 0;
         state.shiftOrdersCompleted = 0;
@@ -1334,16 +1363,15 @@
         state.pendingAction = null;
         state.orders = [];
         state.activeOrderId = null;
-        state.orderSpawnCooldown = ORDER_REFILL_INTERVAL;
+        // Start quiet so you organize & maximize storage BEFORE the first rare rush order drops!
+        state.orderSpawnCooldown = FIRST_ORDER_DELAY;
         state.shiftActive = true;
         shopModal.classList.add('hidden');
 
-        spawnOrder();
-        spawnOrder();
         const need = Math.max(0, 3 - countInboundBoxes());
         if (need > 0) spawnInboundDelivery(need);
 
-        setStatus(`Shift ${num}: Tap an invoice beside Outbound! Shelve leftover boxes before shift end.`);
+        setStatus(`Shift ${num}: Stock up your racks first! A rare high-pay rush order arrives soon.`);
         refreshHUD();
       }
 
@@ -1353,12 +1381,17 @@
         state.player.hasTarget = false;
         state.walkMarker.visible = false;
 
-        // Finalize any order that was mid-completion so player gets paid fairly
         for (let i = state.orders.length - 1; i >= 0; i--) {
           if (state.orders[i].completing) finalizeCompletedOrder(state.orders[i]);
         }
 
-        // Subtract end-of-shift penalty for every unfulfilled box NOT stored on a shelf!
+        // Reward maximized rack storage (+$5 per shelved box) and penalize unshelved boxes (-$10 each)
+        const shelved = countShelvedBoxes();
+        const storageBonus = shelved * STORAGE_BONUS_PER_BOX;
+        state.cash += storageBonus;
+        state.shiftShelvedCount = shelved;
+        state.shiftStorageBonus = storageBonus;
+
         const unshelved = countUnshelvedBoxes();
         const rawPenalty = unshelved * UNSHELVED_PENALTY_PER_BOX;
         const deducted = Math.min(state.cash, rawPenalty);
@@ -1366,7 +1399,7 @@
         state.shiftUnshelvedCount = unshelved;
         state.shiftPenalty = rawPenalty;
 
-        if (rawPenalty > 0) sfx.penalty();
+        if (rawPenalty > storageBonus) sfx.penalty();
         else sfx.order();
 
         refreshHUD();
@@ -1377,6 +1410,7 @@
       function refreshShopUI() {
         shopTitle.textContent = `Shift ${state.shiftNumber} Complete!`;
         bdOrders.textContent = `${state.shiftOrdersCompleted} (+$${state.shiftOrderEarnings})`;
+        bdStorage.textContent = `${state.shiftShelvedCount} box${state.shiftShelvedCount === 1 ? '' : 'es'} (+$${state.shiftStorageBonus})`;
 
         if (state.shiftUnshelvedCount > 0) {
           bdPenalty.textContent = `${state.shiftUnshelvedCount} box${state.shiftUnshelvedCount === 1 ? '' : 'es'} (-$${state.shiftPenalty})`;
@@ -1711,11 +1745,11 @@
           }
         }
 
-        if (state.orders.length < 3) {
+        if (state.orders.length < MAX_ACTIVE_INVOICES && state.shiftTimeLeft > 18) {
           state.orderSpawnCooldown -= dt;
           if (state.orderSpawnCooldown <= 0) {
-            spawnOrder();
-            state.orderSpawnCooldown = ORDER_REFILL_INTERVAL;
+            spawnOrder(true);
+            state.orderSpawnCooldown = randInt(ORDER_INTERVAL_MIN, ORDER_INTERVAL_MAX);
           }
         }
 
@@ -2165,7 +2199,17 @@
         ctx.fillStyle = pal.text;
         ctx.font = 'bold 12px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(getActiveOrder() ? 'INVOICES' : 'TAP AN INVOICE', INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 18);
+        const headerTxt = state.orders.length === 0
+          ? 'NO ORDERS YET'
+          : (getActiveOrder() ? 'RUSH ORDERS' : 'TAP AN INVOICE!');
+        ctx.fillText(headerTxt, INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 18);
+
+        if (state.orders.length === 0) {
+          ctx.fillStyle = pal.mutedText;
+          ctx.font = '11px system-ui, sans-serif';
+          ctx.fillText('Stock up your racks!', INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 66);
+          ctx.fillText('Rush order incoming...', INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 84);
+        }
 
         const noActive = !getActiveOrder();
         for (const o of state.orders) {
