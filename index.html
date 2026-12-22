@@ -1,0 +1,1657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Warehouse Logistics — HTML5 Game</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { overscroll-behavior: none; }
+    canvas { touch-action: manipulation; display: block; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0 min-h-screen flex flex-col">
+  <div class="w-full max-w-6xl mx-auto px-2.5 sm:px-4 py-2.5 sm:py-3 flex flex-col gap-2.5 flex-1">
+    <!-- Top HUD Bar -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl px-3 py-2 flex flex-col gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm font-semibold tabular-nums">
+          <span id="hud-shift" class="px-2 py-0.5 rounded-md bg-[var(--secondary)] text-[var(--secondary-foreground)]">Shift 1</span>
+          <span id="hud-time" class="font-mono text-[var(--foreground)]">01:30</span>
+          <span id="hud-cash" class="text-[var(--success)] font-mono">$0</span>
+          <span id="hud-score" class="text-[var(--muted-foreground)] font-mono">Score 0</span>
+          <span id="hud-orders-count" class="hidden sm:inline text-[var(--muted-foreground)]">Orders: 0</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-delivery" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
+            + Delivery
+          </button>
+          <button id="btn-drop" type="button" disabled class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
+            Drop Box
+          </button>
+          <button id="btn-sound" type="button" aria-label="Toggle sound" class="px-2 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition">
+            SFX On
+          </button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs border-t border-[var(--card-border)] pt-1.5">
+        <div id="hud-stats" class="text-[var(--muted-foreground)] font-mono tabular-nums">
+          Held: None (0/24 kg) · Cart: 0/45 kg (0/3) · 260 px/s
+        </div>
+        <div id="hud-status" class="text-[var(--foreground)] font-medium truncate max-w-full">
+          Tap a top box on the left pallet, load your cart, and ship matching orders!
+        </div>
+      </div>
+    </header>
+
+    <!-- Live Order Tickets Strip -->
+    <section aria-label="Active shipping orders" id="orders-bar" class="grid grid-cols-1 sm:grid-cols-3 gap-2"></section>
+
+    <!-- Main Warehouse Canvas Stage -->
+    <main class="relative bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden flex flex-col">
+      <div id="canvas-wrap" class="relative w-full h-[330px] sm:h-[400px] md:h-[440px]">
+        <canvas id="game-canvas" class="w-full h-full"></canvas>
+      </div>
+
+      <!-- Mobile Quick-Zone Navigation + Controls Bar -->
+      <div class="border-t border-[var(--card-border)] px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--card)]">
+        <div class="flex items-center gap-1.5 w-full sm:w-auto justify-between sm:justify-start">
+          <button id="nav-inbound" type="button" class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition">
+            ← Inbound
+          </button>
+          <button id="nav-cart" type="button" class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition">
+            Cart
+          </button>
+          <button id="nav-shelf" type="button" class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition">
+            Shelf
+          </button>
+          <button id="nav-outbound" type="button" class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition">
+            Outbound →
+          </button>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] hidden md:block">
+          Tap floor to walk · Tap your worker (or cart) to grab/release cart · Top inbound boxes &amp; any shelf box pickable
+        </p>
+      </div>
+    </main>
+  </div>
+
+  <!-- End-of-Shift Summary & Upgrade Shop Modal -->
+  <div id="shop-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-3">
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl w-full max-w-lg p-4 sm:p-5 flex flex-col gap-3.5 max-h-[92vh] overflow-y-auto shadow-2xl">
+      <div class="text-center space-y-1">
+        <h2 id="shop-title" class="text-lg sm:text-xl font-bold text-[var(--foreground)]">Shift 1 Complete!</h2>
+        <p id="shop-summary" class="text-xs sm:text-sm text-[var(--muted-foreground)]"></p>
+      </div>
+
+      <div class="border-t border-[var(--card-border)] pt-3 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Upgrade Shop</h3>
+          <span id="shop-cash" class="text-sm font-mono font-bold text-[var(--success)]">Cash: $0</span>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--card-border)]">
+          <div class="min-w-0">
+            <div id="upg-speed-title" class="text-xs sm:text-sm font-semibold text-[var(--foreground)]">Work Boots (Lv.1 → 2)</div>
+            <div id="upg-speed-desc" class="text-xs text-[var(--muted-foreground)]">+40 px/s walk speed</div>
+          </div>
+          <button id="btn-buy-speed" type="button" class="shrink-0 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
+            Buy $60
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--card-border)]">
+          <div class="min-w-0">
+            <div id="upg-strength-title" class="text-xs sm:text-sm font-semibold text-[var(--foreground)]">Lifting Belt (Lv.1 → 2)</div>
+            <div id="upg-strength-desc" class="text-xs text-[var(--muted-foreground)]">+8 kg carry cap &amp; unlocks Heavy★ +$15 crates</div>
+          </div>
+          <button id="btn-buy-strength" type="button" class="shrink-0 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
+            Buy $75
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--card-border)]">
+          <div class="min-w-0">
+            <div id="upg-cart-title" class="text-xs sm:text-sm font-semibold text-[var(--foreground)]">Heavy-Duty Cart (Lv.1 → 2)</div>
+            <div id="upg-cart-desc" class="text-xs text-[var(--muted-foreground)]">+15 kg &amp; +1 stacked box slot</div>
+          </div>
+          <button id="btn-buy-cart" type="button" class="shrink-0 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
+            Buy $90
+          </button>
+        </div>
+      </div>
+
+      <div class="flex gap-2 pt-1">
+        <button id="btn-next-shift" type="button" class="flex-1 py-2.5 px-4 rounded-xl text-sm font-bold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-[0.98] transition">
+          Start Shift 2 →
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // Ensure readable fallback if opened directly outside Antigravity host
+      const rootStyle = getComputedStyle(document.documentElement);
+      if (!rootStyle.getPropertyValue('--background').trim()) {
+        document.body.style.backgroundColor = '#0f141c';
+        document.body.style.color = '#e5ebf5';
+        const fallback = document.createElement('style');
+        fallback.textContent = `
+          body { --background:#0f141c; --card:#171e29; --border:#2b3648; --card-border:#242e3e; --foreground:#e8eef7; --muted-foreground:#96a4ba; --primary:#2563eb; --primary-foreground:#ffffff; --secondary:#232d3d; --secondary-foreground:#e2e8f0; --success:#34d399; --warning:#fbbf24; --error:#f87171; }
+        `;
+        document.head.appendChild(fallback);
+      }
+
+      // ─── Constants & World Layout ──────────────────────────────────────────
+      const WORLD_W = 1280;
+      const WORLD_H = 480;
+      const FLOOR_Y = 412;
+      const BOX_W = 64;
+      const BOX_H = 48;
+
+      const INBOUND_ZONE = { x: 36, y: 150, w: 274, h: FLOOR_Y - 150 };
+      const PALLET_RECT = { x: 92, y: FLOOR_Y - 20, w: 164, h: 20 };
+      const INBOUND_COLS = [138, 210];
+      const INBOUND_ROWS = [FLOOR_Y - 20 - 24, FLOOR_Y - 20 - 72, FLOOR_Y - 20 - 120];
+
+      const SHELF_X = 640;
+      const SHELF_SLOTS = [
+        { x: SHELF_X - 84, y: FLOOR_Y - 60 },
+        { x: SHELF_X,      y: FLOOR_Y - 60 },
+        { x: SHELF_X + 84, y: FLOOR_Y - 60 },
+        { x: SHELF_X - 84, y: FLOOR_Y - 148 },
+        { x: SHELF_X,      y: FLOOR_Y - 148 },
+        { x: SHELF_X + 84, y: FLOOR_Y - 148 },
+      ];
+      const SLOT_W = 72;
+      const SLOT_H = 56;
+
+      const OUTBOUND_ZONE = { x: 960, y: 150, w: 284, h: FLOOR_Y - 150 };
+      const OUTBOUND_SLOTS = [
+        { x: 1018, y: FLOOR_Y - 24 },
+        { x: 1094, y: FLOOR_Y - 24 },
+        { x: 1170, y: FLOOR_Y - 24 },
+      ];
+
+      const CART_OFFSETS = [
+        { x: -34, y: -36 },
+        { x:  34, y: -36 },
+        { x: -34, y: -84 },
+        { x:  34, y: -84 },
+        { x: -34, y: -132 },
+        { x:  34, y: -132 },
+      ];
+
+      const SKU_LIST = ['RED', 'BLUE', 'GREEN', 'GOLD'];
+      const SKUS = {
+        RED:   { code: 'RED', name: 'Tools', color: '#dc4a4a', heavyColor: '#b02a30', minW: 11, maxW: 20 },
+        BLUE:  { code: 'BLU', name: 'Tech',  color: '#3b82f6', heavyColor: '#255cc4', minW: 8,  maxW: 16 },
+        GREEN: { code: 'GRN', name: 'Food',  color: '#2ea86a', heavyColor: '#1f7d4d', minW: 8,  maxW: 18 },
+        GOLD:  { code: 'GLD', name: 'Parts', color: '#d9a126', heavyColor: '#ae7912', minW: 12, maxW: 21 },
+      };
+
+      const MAX_UPGRADE_LEVEL = 4;
+      const SPEED_COSTS    = [0, 60, 100, 150];
+      const STRENGTH_COSTS = [0, 75, 120, 175];
+      const CART_COSTS     = [0, 90, 140, 200];
+      const SHELVING_BONUS = 5;
+      const SHIFT_DURATION_BASE = 90;
+      const DELIVERY_COOLDOWN = 5;
+
+      // ─── Web Audio Synthesizer (Zero External Files) ───────────────────────
+      let audioCtx = null;
+      let soundEnabled = true;
+
+      function ensureAudio() {
+        if (!soundEnabled) return null;
+        if (!audioCtx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (Ctx) audioCtx = new Ctx();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        return audioCtx;
+      }
+
+      function playTone(freq, dur, type = 'sine', vol = 0.08, delay = 0) {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime + delay;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur);
+      }
+
+      const sfx = {
+        pick:    () => playTone(380, 0.08, 'triangle', 0.09),
+        place:   () => playTone(240, 0.09, 'triangle', 0.09),
+        cart:    () => { playTone(280, 0.06, 'square', 0.05); playTone(360, 0.07, 'square', 0.05, 0.05); },
+        blocked: () => { playTone(150, 0.11, 'sawtooth', 0.07); playTone(120, 0.12, 'sawtooth', 0.06, 0.09); },
+        ship:    () => { playTone(523, 0.09, 'triangle', 0.09); playTone(659, 0.11, 'triangle', 0.09, 0.07); },
+        order:   () => { playTone(523, 0.08, 'triangle', 0.10); playTone(659, 0.09, 'triangle', 0.10, 0.07); playTone(784, 0.16, 'triangle', 0.11, 0.14); },
+        truck:   () => { playTone(185, 0.14, 'sawtooth', 0.05); playTone(145, 0.18, 'sawtooth', 0.05, 0.12); },
+        buy:     () => { playTone(587, 0.08, 'sine', 0.10); playTone(880, 0.16, 'sine', 0.10, 0.07); },
+      };
+
+      // ─── Game State ────────────────────────────────────────────────────────
+      const state = {
+        shiftNumber: 1,
+        shiftTimeLeft: SHIFT_DURATION_BASE,
+        shiftActive: false,
+        cash: 0,
+        score: 0,
+        shiftEarnings: 0,
+        shiftOrdersCompleted: 0,
+        shiftOrdersMissed: 0,
+        totalOrdersCompleted: 0,
+
+        speedLevel: 1,
+        strengthLevel: 1,
+        cartLevel: 1,
+
+        nextBoxSeq: 1,
+        nextOrderId: 1,
+        orderSpawnCooldown: 0,
+        autoDeliveryTimer: 14,
+        manualDeliveryCooldown: 0,
+        outboundFlash: 0,
+        statusMessage: 'Tap a top box on the left pallet, load your cart, and ship matching orders!',
+
+        player: {
+          x: 292,
+          y: FLOOR_Y - 40,
+          facing: 1,
+          targetX: 292,
+          hasTarget: false,
+          baseSpeed: 260,
+          maxCarryWeight: 24,
+          interactRange: 125,
+          heldBox: null,
+          pushingCart: false,
+          cartAttachSide: 1,
+          walkPhase: 0,
+        },
+
+        cart: {
+          x: 386,
+          y: FLOOR_Y - 20,
+          maxWeight: 45,
+          maxBoxes: 3,
+          followOffset: 92,
+          boxes: [],
+          wheelAngle: 0,
+        },
+
+        boxes: [],
+        shelfBoxes: [null, null, null, null, null, null],
+        outboundBoxes: [null, null, null],
+        orders: [],
+        pendingAction: null,
+        walkMarker: { visible: false, x: 0, alpha: 0 },
+        floaters: [],
+
+        // Camera state for responsive narrow-screen side-scrolling
+        camX: 0,
+        camTargetX: 0,
+        viewScale: 1,
+        viewW: WORLD_W,
+        viewOffsetX: 0,
+        viewOffsetY: 0,
+      };
+
+      // ─── DOM References ────────────────────────────────────────────────────
+      const canvas = document.getElementById('game-canvas');
+      const canvasWrap = document.getElementById('canvas-wrap');
+      const ctx = canvas.getContext('2d');
+
+      const elShift = document.getElementById('hud-shift');
+      const elTime = document.getElementById('hud-time');
+      const elCash = document.getElementById('hud-cash');
+      const elScore = document.getElementById('hud-score');
+      const elOrdersCount = document.getElementById('hud-orders-count');
+      const elStats = document.getElementById('hud-stats');
+      const elStatus = document.getElementById('hud-status');
+      const elOrdersBar = document.getElementById('orders-bar');
+
+      const btnDelivery = document.getElementById('btn-delivery');
+      const btnDrop = document.getElementById('btn-drop');
+      const btnSound = document.getElementById('btn-sound');
+
+      const shopModal = document.getElementById('shop-modal');
+      const shopTitle = document.getElementById('shop-title');
+      const shopSummary = document.getElementById('shop-summary');
+      const shopCash = document.getElementById('shop-cash');
+      const upgSpeedTitle = document.getElementById('upg-speed-title');
+      const upgSpeedDesc = document.getElementById('upg-speed-desc');
+      const btnBuySpeed = document.getElementById('btn-buy-speed');
+      const upgStrengthTitle = document.getElementById('upg-strength-title');
+      const upgStrengthDesc = document.getElementById('upg-strength-desc');
+      const btnBuyStrength = document.getElementById('btn-buy-strength');
+      const upgCartTitle = document.getElementById('upg-cart-title');
+      const upgCartDesc = document.getElementById('upg-cart-desc');
+      const btnBuyCart = document.getElementById('btn-buy-cart');
+      const btnNextShift = document.getElementById('btn-next-shift');
+
+      // ─── Helpers ───────────────────────────────────────────────────────────
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const randInt = (lo, hi) => Math.floor(Math.random() * (hi - lo + 1)) + lo;
+
+      function addFloater(x, y, text, color = '#4ade80') {
+        state.floaters.push({ x, y, text, color, life: 1.15, maxLife: 1.15 });
+      }
+
+      function setStatus(msg) {
+        state.statusMessage = msg;
+        elStatus.textContent = msg;
+      }
+
+      function getCartTotalWeight() {
+        return state.cart.boxes.reduce((sum, b) => sum + b.weight, 0);
+      }
+
+      function getCartLoadRatio() {
+        return state.cart.maxWeight > 0 ? clamp(getCartTotalWeight() / state.cart.maxWeight, 0, 1) : 0;
+      }
+
+      function getCurrentMoveSpeed() {
+        const p = state.player;
+        if (p.pushingCart) {
+          const mult = clamp(0.82 - getCartLoadRatio() * 0.27, 0.50, 0.82);
+          return p.baseSpeed * mult;
+        }
+        if (p.heldBox && p.maxCarryWeight > 0) {
+          const ratio = clamp(p.heldBox.weight / p.maxCarryWeight, 0, 1);
+          const mult = clamp(1.0 - ratio * 0.22, 0.72, 1.0);
+          return p.baseSpeed * mult;
+        }
+        return p.baseSpeed;
+      }
+
+      function getEffectiveMinX() {
+        const p = state.player;
+        if (p.pushingCart && p.cartAttachSide < 0) return Math.max(48, 84 + state.cart.followOffset);
+        return 48;
+      }
+
+      function getEffectiveMaxX() {
+        const p = state.player;
+        if (p.pushingCart && p.cartAttachSide > 0) return Math.min(WORLD_W - 48, WORLD_W - 84 - state.cart.followOffset);
+        return WORLD_W - 48;
+      }
+
+      function applyUpgrades() {
+        state.player.baseSpeed = 260 + (state.speedLevel - 1) * 40;
+        state.player.maxCarryWeight = 24 + (state.strengthLevel - 1) * 8;
+        state.cart.maxWeight = 45 + (state.cartLevel - 1) * 15;
+        state.cart.maxBoxes = Math.min(3 + (state.cartLevel - 1), CART_OFFSETS.length);
+      }
+
+      function layoutCartBoxes() {
+        state.cart.boxes.forEach((box, idx) => {
+          const off = CART_OFFSETS[idx];
+          if (off) {
+            box.x = state.cart.x + off.x;
+            box.y = state.cart.y + off.y;
+          }
+        });
+      }
+
+      function hasBoxAboveOnPallet(box) {
+        if (box.location !== 'INBOUND_PALLET') return false;
+        return state.boxes.some(other =>
+          other !== box &&
+          other.location === 'INBOUND_PALLET' &&
+          Math.abs(other.x - box.x) < BOX_W * 0.8 &&
+          other.y < box.y - 2
+        );
+      }
+
+      function countInboundBoxes() {
+        return state.boxes.filter(b => b.location === 'INBOUND_PALLET').length;
+      }
+
+      function getStockedShelfSkus() {
+        return state.shelfBoxes.filter(Boolean).map(b => b.sku);
+      }
+
+      // ─── Order Management ──────────────────────────────────────────────────
+      function getNeededSkuCounts() {
+        const counts = {};
+        for (const o of state.orders) {
+          for (const [sku, entry] of Object.entries(o.items)) {
+            const rem = entry.needed - entry.delivered;
+            if (rem > 0) counts[sku] = (counts[sku] || 0) + rem;
+          }
+        }
+        return counts;
+      }
+
+      function spawnOrder() {
+        const preferred = getStockedShelfSkus();
+        const maxItems = state.shiftNumber === 1 ? 2 : Math.min(3, 1 + state.shiftNumber);
+        const itemCount = randInt(1, maxItems);
+        const items = {};
+        for (let i = 0; i < itemCount; i++) {
+          let sku;
+          if (i === 0 && preferred.length > 0 && Math.random() < 0.55) {
+            sku = preferred[randInt(0, preferred.length - 1)];
+          } else {
+            sku = SKU_LIST[randInt(0, SKU_LIST.length - 1)];
+          }
+          if (!items[sku]) items[sku] = { needed: 1, delivered: 0 };
+          else items[sku].needed += 1;
+        }
+        const baseTime = Math.max(34, 52 - (state.shiftNumber - 1) * 3) + (itemCount - 1) * 14;
+        const payout = 25 * itemCount + (itemCount - 1) * 10 + (state.shiftNumber - 1) * 5;
+        state.orders.push({
+          id: state.nextOrderId++,
+          items,
+          payout,
+          timeLeft: baseTime,
+          maxTime: baseTime,
+        });
+        rebuildOrderCards();
+        checkAutoShipStaged();
+      }
+
+      function tryMatchOrder(box) {
+        let bestIdx = -1;
+        let bestTime = Infinity;
+        state.orders.forEach((o, i) => {
+          const entry = o.items[box.sku];
+          if (entry && entry.delivered < entry.needed && o.timeLeft < bestTime) {
+            bestTime = o.timeLeft;
+            bestIdx = i;
+          }
+        });
+        if (bestIdx === -1) return { matched: false };
+
+        const order = state.orders[bestIdx];
+        order.items[box.sku].delivered += 1;
+        const heavyBonus = box.isHeavyBonus ? 15 : 0;
+        const completed = Object.values(order.items).every(e => e.delivered >= e.needed);
+        let payout = 0, speedBonus = 0, scoreGain = 0;
+
+        if (completed) {
+          payout = order.payout;
+          if (order.timeLeft / order.maxTime >= 0.45) {
+            speedBonus = Math.round(payout * 0.25);
+          }
+          scoreGain = (payout + speedBonus) * 10;
+          state.cash += payout + speedBonus;
+          state.shiftEarnings += payout + speedBonus;
+          state.score += scoreGain;
+          state.shiftOrdersCompleted += 1;
+          state.totalOrdersCompleted += 1;
+          state.orders.splice(bestIdx, 1);
+          state.orderSpawnCooldown = Math.min(state.orderSpawnCooldown, 1.4);
+        }
+
+        return { matched: true, orderId: order.id, completed, payout, speedBonus, heavyBonus };
+      }
+
+      function consumeShippedBox(box, delivery) {
+        const skuCode = SKUS[box.sku].code;
+        if (delivery.heavyBonus > 0) {
+          state.cash += delivery.heavyBonus;
+          state.shiftEarnings += delivery.heavyBonus;
+          state.score += delivery.heavyBonus * 10;
+        }
+        const idx = state.boxes.indexOf(box);
+        if (idx !== -1) state.boxes.splice(idx, 1);
+        state.outboundFlash = 0.4;
+
+        if (delivery.completed) {
+          sfx.order();
+          const total = delivery.payout + delivery.speedBonus + delivery.heavyBonus;
+          addFloater(1090, FLOOR_Y - 120, `ORDER #${delivery.orderId} +$${total}!`, '#4ade80');
+          const extras = (delivery.speedBonus > 0 ? ` +$${delivery.speedBonus} fast!` : '') +
+                         (delivery.heavyBonus > 0 ? ` +$${delivery.heavyBonus} heavy★!` : '');
+          setStatus(`Order #${delivery.orderId} COMPLETE! Earned +$${delivery.payout}${extras}`);
+        } else {
+          sfx.ship();
+          const bonusTxt = delivery.heavyBonus > 0 ? ` +$${delivery.heavyBonus}★` : '';
+          addFloater(1090, FLOOR_Y - 95, `SHIPPED ${skuCode}${bonusTxt}`, '#34d399');
+          setStatus(`Shipped ${skuCode} toward Order #${delivery.orderId}!${bonusTxt}`);
+        }
+        rebuildOrderCards();
+        refreshHUD();
+      }
+
+      let checkingStaged = false;
+      function checkAutoShipStaged() {
+        if (checkingStaged || !state.shiftActive) return;
+        checkingStaged = true;
+        for (let i = 0; i < state.outboundBoxes.length; i++) {
+          const b = state.outboundBoxes[i];
+          if (!b) continue;
+          const res = tryMatchOrder(b);
+          if (res.matched) {
+            state.outboundBoxes[i] = null;
+            consumeShippedBox(b, res);
+          }
+        }
+        checkingStaged = false;
+      }
+
+      // ─── Inbound Spawning ──────────────────────────────────────────────────
+      function findNextInboundSlot() {
+        let bestCol = -1, bestRow = 99;
+        for (let c = 0; c < INBOUND_COLS.length; c++) {
+          const cx = INBOUND_COLS[c];
+          let freeRow = -1;
+          for (let r = 0; r < INBOUND_ROWS.length; r++) {
+            const ry = INBOUND_ROWS[r];
+            const occupied = state.boxes.some(b =>
+              b.location === 'INBOUND_PALLET' && Math.abs(b.x - cx) < 20 && Math.abs(b.y - ry) < 20
+            );
+            if (!occupied) { freeRow = r; break; }
+          }
+          if (freeRow !== -1 && freeRow < bestRow) {
+            bestRow = freeRow;
+            bestCol = c;
+          }
+        }
+        if (bestCol === -1) return null;
+        return { x: INBOUND_COLS[bestCol], y: INBOUND_ROWS[bestRow] };
+      }
+
+      function getMissingOrderSkus() {
+        const needed = getNeededSkuCounts();
+        const avail = {};
+        for (const b of state.boxes) avail[b.sku] = (avail[b.sku] || 0) + 1;
+        const missing = [];
+        for (const [sku, count] of Object.entries(needed)) {
+          const diff = count - (avail[sku] || 0);
+          for (let i = 0; i < diff; i++) missing.push(sku);
+        }
+        for (let i = missing.length - 1; i > 0; i--) {
+          const j = randInt(0, i);
+          [missing[i], missing[j]] = [missing[j], missing[i]];
+        }
+        return missing;
+      }
+
+      function spawnInboundDelivery(maxCount) {
+        const missing = getMissingOrderSkus();
+        let spawned = 0;
+        for (let i = 0; i < maxCount; i++) {
+          const slot = findNextInboundSlot();
+          if (!slot) break;
+          const sku = missing.length > 0 ? missing.shift() : SKU_LIST[randInt(0, SKU_LIST.length - 1)];
+          const info = SKUS[sku];
+          const isHeavy = state.strengthLevel >= 2 && Math.random() < 0.30;
+          let weight;
+          if (isHeavy) {
+            const lo = Math.min(23, state.player.maxCarryWeight);
+            weight = randInt(lo, state.player.maxCarryWeight);
+          } else {
+            const hi = Math.max(info.minW, Math.min(info.maxW, state.player.maxCarryWeight));
+            weight = randInt(info.minW, hi);
+          }
+          state.boxes.push({
+            id: `B${state.nextBoxSeq++}`,
+            sku,
+            weight,
+            isHeavyBonus: isHeavy,
+            shelvedBonusClaimed: false,
+            location: 'INBOUND_PALLET',
+            x: slot.x,
+            y: slot.y,
+            shakeTimer: 0,
+          });
+          spawned++;
+        }
+        return spawned;
+      }
+
+      // ─── Actions & Click Routing ───────────────────────────────────────────
+      function movePlayerTo(worldX) {
+        const p = state.player;
+        p.targetX = clamp(worldX, getEffectiveMinX(), getEffectiveMaxX());
+        p.hasTarget = true;
+      }
+
+      function walkToFloor(worldX) {
+        state.pendingAction = null;
+        movePlayerTo(worldX);
+        state.walkMarker = { visible: true, x: state.player.targetX, alpha: 1.0 };
+      }
+
+      function queueOrExecute(targetX, action) {
+        const p = state.player;
+        if (Math.abs(p.x - targetX) <= p.interactRange) {
+          state.pendingAction = null;
+          p.hasTarget = false;
+          state.walkMarker.visible = false;
+          action();
+        } else {
+          state.pendingAction = action;
+          state.walkMarker.visible = false;
+          const dir = p.x >= targetX ? 1 : -1;
+          movePlayerTo(targetX + dir * 72);
+        }
+      }
+
+      function toggleCartUse() {
+        const p = state.player;
+        if (p.pushingCart) {
+          state.pendingAction = null;
+          p.pushingCart = false;
+          sfx.cart();
+          setStatus('Released push cart. Tap any top box or shelf box to pick it up.');
+          refreshHUD();
+          return;
+        }
+        if (p.heldBox) {
+          sfx.blocked();
+          setStatus('Place or drop your held box first before using the cart.');
+          return;
+        }
+        queueOrExecute(state.cart.x, () => {
+          if (p.heldBox || p.pushingCart) return;
+          p.pushingCart = true;
+          const dx = state.cart.x - p.x;
+          p.cartAttachSide = Math.abs(dx) < 8 ? p.facing : (dx >= 0 ? 1 : -1);
+          p.facing = p.cartAttachSide;
+          state.cart.x = clamp(p.x + p.cartAttachSide * state.cart.followOffset, 84, WORLD_W - 84);
+          layoutCartBoxes();
+          sfx.cart();
+          setStatus(`Pushing cart (${getCartTotalWeight()}/${state.cart.maxWeight} kg). Tap your worker to release.`);
+          refreshHUD();
+        });
+      }
+
+      function tryPickUpBox(box) {
+        const p = state.player;
+        if (p.pushingCart) {
+          sfx.blocked();
+          box.shakeTimer = 0.25;
+          setStatus('Tap your worker to release the push cart before picking up a box.');
+          return;
+        }
+        if (p.heldBox) {
+          sfx.blocked();
+          setStatus('Already holding a box! Place or drop it first.');
+          return;
+        }
+        if (box.weight > p.maxCarryWeight) {
+          sfx.blocked();
+          box.shakeTimer = 0.25;
+          setStatus(`Too heavy (${box.weight} kg > ${p.maxCarryWeight} kg manual limit)!`);
+          return;
+        }
+        if (box.location === 'INBOUND_PALLET' && hasBoxAboveOnPallet(box)) {
+          sfx.blocked();
+          box.shakeTimer = 0.30;
+          setStatus(`Blocked! Pick the box stacked directly above ${SKUS[box.sku].code} first.`);
+          return;
+        }
+
+        if (box.location === 'CART') {
+          const ci = state.cart.boxes.indexOf(box);
+          if (ci !== -1) state.cart.boxes.splice(ci, 1);
+          layoutCartBoxes();
+        } else if (box.location === 'SHELF') {
+          const si = state.shelfBoxes.indexOf(box);
+          if (si !== -1) state.shelfBoxes[si] = null;
+        } else if (box.location === 'OUTBOUND') {
+          const oi = state.outboundBoxes.indexOf(box);
+          if (oi !== -1) state.outboundBoxes[oi] = null;
+        }
+
+        box.location = 'HELD';
+        p.heldBox = box;
+        sfx.pick();
+        setStatus(`Holding ${SKUS[box.sku].code} (${box.weight} kg). Tap Cart, a Shelf slot, or Outbound Dock.`);
+        refreshHUD();
+      }
+
+      function tryLoadCart() {
+        const p = state.player;
+        const box = p.heldBox;
+        if (!box) return;
+        if (state.cart.boxes.length >= state.cart.maxBoxes) {
+          sfx.blocked();
+          setStatus(`Push cart is full (${state.cart.boxes.length}/${state.cart.maxBoxes} boxes).`);
+          return;
+        }
+        if (getCartTotalWeight() + box.weight > state.cart.maxWeight) {
+          sfx.blocked();
+          setStatus(`Exceeds cart weight limit (${getCartTotalWeight() + box.weight}/${state.cart.maxWeight} kg).`);
+          return;
+        }
+        p.heldBox = null;
+        box.location = 'CART';
+        state.cart.boxes.push(box);
+        layoutCartBoxes();
+        sfx.place();
+        setStatus(`Loaded ${SKUS[box.sku].code} onto cart. Tap your worker or cart to push.`);
+        refreshHUD();
+      }
+
+      function tryPlaceShelf(slotIdx) {
+        const p = state.player;
+        const box = p.heldBox;
+        if (!box) return;
+        if (state.shelfBoxes[slotIdx] !== null) {
+          sfx.blocked();
+          setStatus('That shelf slot is already occupied.');
+          return;
+        }
+        p.heldBox = null;
+        box.location = 'SHELF';
+        box.x = SHELF_SLOTS[slotIdx].x;
+        box.y = SHELF_SLOTS[slotIdx].y;
+        state.shelfBoxes[slotIdx] = box;
+        sfx.place();
+        if (!box.shelvedBonusClaimed) {
+          box.shelvedBonusClaimed = true;
+          state.cash += SHELVING_BONUS;
+          state.shiftEarnings += SHELVING_BONUS;
+          state.score += SHELVING_BONUS * 10;
+          addFloater(box.x, box.y - 26, `+$${SHELVING_BONUS} SHELF`, '#60a5fa');
+          setStatus(`Shelved ${SKUS[box.sku].code}! +$${SHELVING_BONUS} organization bonus.`);
+        } else {
+          setStatus(`Placed ${SKUS[box.sku].code} on shelf slot ${slotIdx + 1}.`);
+        }
+        refreshHUD();
+      }
+
+      function tryDeliverOutbound() {
+        const p = state.player;
+        const box = p.heldBox;
+        if (!box) return;
+        const delivery = tryMatchOrder(box);
+        if (delivery.matched) {
+          p.heldBox = null;
+          consumeShippedBox(box, delivery);
+          return;
+        }
+        const freeIdx = state.outboundBoxes.indexOf(null);
+        if (freeIdx === -1) {
+          sfx.blocked();
+          setStatus(`No order needs ${SKUS[box.sku].code} right now, and Outbound pad is full.`);
+          return;
+        }
+        p.heldBox = null;
+        box.location = 'OUTBOUND';
+        box.x = OUTBOUND_SLOTS[freeIdx].x;
+        box.y = OUTBOUND_SLOTS[freeIdx].y;
+        state.outboundBoxes[freeIdx] = box;
+        sfx.place();
+        setStatus(`Staged ${SKUS[box.sku].code} at Outbound — auto-ships when an order requests it.`);
+        refreshHUD();
+      }
+
+      // ─── Hit Testing ───────────────────────────────────────────────────────
+      function pointInPlayer(wx, wy) {
+        const p = state.player;
+        return wx >= p.x - 28 && wx <= p.x + 28 && wy >= p.y - 50 && wy <= p.y + 44;
+      }
+
+      function pointInCart(wx, wy) {
+        const c = state.cart;
+        return wx >= c.x - 82 && wx <= c.x + 82 && wy >= c.y - 160 && wy <= c.y + 24;
+      }
+
+      function getBoxAtPoint(wx, wy) {
+        for (let i = state.boxes.length - 1; i >= 0; i--) {
+          const b = state.boxes[i];
+          if (b === state.player.heldBox) continue;
+          if (Math.abs(wx - b.x) <= BOX_W * 0.5 + 4 && Math.abs(wy - b.y) <= BOX_H * 0.5 + 4) {
+            return b;
+          }
+        }
+        return null;
+      }
+
+      function getShelfSlotAtPoint(wx, wy) {
+        for (let i = 0; i < SHELF_SLOTS.length; i++) {
+          const s = SHELF_SLOTS[i];
+          if (Math.abs(wx - s.x) <= SLOT_W * 0.5 + 4 && Math.abs(wy - s.y) <= SLOT_H * 0.5 + 4) {
+            return i;
+          }
+        }
+        return -1;
+      }
+
+      function pointInOutbound(wx, wy) {
+        return wx >= OUTBOUND_ZONE.x && wx <= OUTBOUND_ZONE.x + OUTBOUND_ZONE.w &&
+               wy >= OUTBOUND_ZONE.y && wy <= OUTBOUND_ZONE.y + OUTBOUND_ZONE.h;
+      }
+
+      function handleWorldTap(wx, wy) {
+        if (!state.shiftActive) return;
+        ensureAudio();
+        const p = state.player;
+
+        if (p.heldBox) {
+          if (pointInCart(wx, wy)) {
+            queueOrExecute(state.cart.x, tryLoadCart);
+            return;
+          }
+          const slotIdx = getShelfSlotAtPoint(wx, wy);
+          if (slotIdx !== -1) {
+            queueOrExecute(SHELF_SLOTS[slotIdx].x, () => tryPlaceShelf(slotIdx));
+            return;
+          }
+          if (pointInOutbound(wx, wy)) {
+            queueOrExecute(1090, tryDeliverOutbound);
+            return;
+          }
+          if (pointInPlayer(wx, wy)) {
+            setStatus('Place or drop your held box first before using the cart.');
+            return;
+          }
+          walkToFloor(wx);
+          return;
+        }
+
+        if (p.pushingCart) {
+          if (pointInPlayer(wx, wy) || pointInCart(wx, wy)) {
+            toggleCartUse();
+            return;
+          }
+          const blockedBox = getBoxAtPoint(wx, wy);
+          if (blockedBox) {
+            sfx.blocked();
+            blockedBox.shakeTimer = 0.25;
+            setStatus('Tap your worker to release the push cart before picking up a box.');
+            return;
+          }
+          walkToFloor(wx);
+          return;
+        }
+
+        const clickedBox = getBoxAtPoint(wx, wy);
+        if (clickedBox) {
+          queueOrExecute(clickedBox.x, () => tryPickUpBox(clickedBox));
+          return;
+        }
+
+        if (pointInPlayer(wx, wy) || pointInCart(wx, wy)) {
+          toggleCartUse();
+          return;
+        }
+
+        walkToFloor(wx);
+      }
+
+      // ─── Shift Lifecycle & Shop UI ─────────────────────────────────────────
+      function startShift(num) {
+        state.shiftNumber = num;
+        state.shiftTimeLeft = SHIFT_DURATION_BASE + (num - 1) * 5;
+        state.shiftEarnings = 0;
+        state.shiftOrdersCompleted = 0;
+        state.shiftOrdersMissed = 0;
+        state.autoDeliveryTimer = 14;
+        state.manualDeliveryCooldown = 0;
+        state.pendingAction = null;
+        state.orders = [];
+        state.orderSpawnCooldown = 0;
+        state.shiftActive = true;
+        shopModal.classList.add('hidden');
+
+        for (let i = 0; i < 3; i++) spawnOrder();
+        const need = Math.max(0, 5 - countInboundBoxes());
+        if (need > 0) spawnInboundDelivery(need);
+        checkAutoShipStaged();
+
+        rebuildOrderCards();
+        setStatus(`Shift ${num} started! Deliver matching colored boxes to the Outbound Dock.`);
+        refreshHUD();
+      }
+
+      function endShift() {
+        state.shiftActive = false;
+        state.pendingAction = null;
+        state.player.hasTarget = false;
+        state.walkMarker.visible = false;
+        refreshShopUI();
+        shopModal.classList.remove('hidden');
+      }
+
+      function refreshShopUI() {
+        shopTitle.textContent = `Shift ${state.shiftNumber} Complete!`;
+        shopSummary.textContent =
+          `Orders Completed: ${state.shiftOrdersCompleted} · Missed: ${state.shiftOrdersMissed} · Shift Earnings: +$${state.shiftEarnings} · Score: ${state.score}`;
+        shopCash.textContent = `Cash: $${state.cash}`;
+
+        if (state.speedLevel >= MAX_UPGRADE_LEVEL) {
+          upgSpeedTitle.textContent = `Work Boots (Lv.${state.speedLevel} MAX)`;
+          upgSpeedDesc.textContent = `Walk speed: ${state.player.baseSpeed} px/s`;
+          btnBuySpeed.textContent = 'MAXED';
+          btnBuySpeed.disabled = true;
+        } else {
+          const cost = SPEED_COSTS[state.speedLevel];
+          upgSpeedTitle.textContent = `Work Boots (Lv.${state.speedLevel} → ${state.speedLevel + 1})`;
+          upgSpeedDesc.textContent = `+40 px/s walk speed (currently ${state.player.baseSpeed} px/s)`;
+          btnBuySpeed.textContent = `Buy $${cost}`;
+          btnBuySpeed.disabled = state.cash < cost;
+        }
+
+        if (state.strengthLevel >= MAX_UPGRADE_LEVEL) {
+          upgStrengthTitle.textContent = `Lifting Belt (Lv.${state.strengthLevel} MAX)`;
+          upgStrengthDesc.textContent = `Carry cap: ${state.player.maxCarryWeight} kg + Heavy★ bonus crates`;
+          btnBuyStrength.textContent = 'MAXED';
+          btnBuyStrength.disabled = true;
+        } else {
+          const cost = STRENGTH_COSTS[state.strengthLevel];
+          upgStrengthTitle.textContent = `Lifting Belt (Lv.${state.strengthLevel} → ${state.strengthLevel + 1})`;
+          upgStrengthDesc.textContent = `+8 kg carry cap (now ${state.player.maxCarryWeight} kg) & Heavy★ +$15 crates`;
+          btnBuyStrength.textContent = `Buy $${cost}`;
+          btnBuyStrength.disabled = state.cash < cost;
+        }
+
+        if (state.cartLevel >= MAX_UPGRADE_LEVEL) {
+          upgCartTitle.textContent = `Heavy-Duty Cart (Lv.${state.cartLevel} MAX)`;
+          upgCartDesc.textContent = `Capacity: ${state.cart.maxWeight} kg / ${state.cart.maxBoxes} box slots`;
+          btnBuyCart.textContent = 'MAXED';
+          btnBuyCart.disabled = true;
+        } else {
+          const cost = CART_COSTS[state.cartLevel];
+          upgCartTitle.textContent = `Heavy-Duty Cart (Lv.${state.cartLevel} → ${state.cartLevel + 1})`;
+          upgCartDesc.textContent = `+15 kg & +1 slot (now ${state.cart.maxWeight} kg / ${state.cart.maxBoxes} slots)`;
+          btnBuyCart.textContent = `Buy $${cost}`;
+          btnBuyCart.disabled = state.cash < cost;
+        }
+
+        btnNextShift.textContent = `Start Shift ${state.shiftNumber + 1} →`;
+      }
+
+      // ─── HUD & Order Cards ─────────────────────────────────────────────────
+      let orderCardRefs = [];
+
+      function rebuildOrderCards() {
+        elOrdersBar.innerHTML = '';
+        orderCardRefs = [];
+        if (state.orders.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'col-span-full bg-[var(--card)] border border-[var(--border)] rounded-xl px-3 py-2 text-xs text-[var(--muted-foreground)] text-center';
+          empty.textContent = 'Waiting for next shipping order...';
+          elOrdersBar.appendChild(empty);
+          return;
+        }
+
+        for (const o of state.orders) {
+          const card = document.createElement('div');
+          card.className = 'bg-[var(--card)] border border-[var(--border)] rounded-xl px-3 py-2 flex flex-col gap-1.5';
+
+          const top = document.createElement('div');
+          top.className = 'flex items-center justify-between text-xs font-semibold';
+          const left = document.createElement('span');
+          left.textContent = `Order #${o.id}`;
+          const right = document.createElement('div');
+          right.className = 'flex items-center gap-2 font-mono';
+          const pay = document.createElement('span');
+          pay.className = 'text-[var(--success)]';
+          pay.textContent = `+$${o.payout}`;
+          const tSpan = document.createElement('span');
+          tSpan.textContent = `${Math.ceil(o.timeLeft)}s`;
+          right.append(pay, tSpan);
+          top.append(left, right);
+
+          const itemsRow = document.createElement('div');
+          itemsRow.className = 'flex flex-wrap items-center gap-2';
+          for (const [sku, entry] of Object.entries(o.items)) {
+            const pill = document.createElement('span');
+            const done = entry.delivered >= entry.needed;
+            pill.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-mono border border-[var(--card-border)] ' +
+              (done ? 'opacity-50 line-through' : '');
+            const dot = document.createElement('span');
+            dot.style.backgroundColor = SKUS[sku].color;
+            dot.className = 'inline-block w-2.5 h-2.5 rounded-xs shrink-0';
+            const txt = document.createElement('span');
+            txt.textContent = `${SKUS[sku].code} ${entry.delivered}/${entry.needed}`;
+            pill.append(dot, txt);
+            itemsRow.appendChild(pill);
+          }
+
+          const barBg = document.createElement('div');
+          barBg.className = 'w-full h-1.5 rounded-full bg-[var(--secondary)] overflow-hidden';
+          const barFill = document.createElement('div');
+          barFill.className = 'h-full rounded-full transition-none';
+          barFill.style.width = `${clamp((o.timeLeft / o.maxTime) * 100, 0, 100)}%`;
+          barBg.appendChild(barFill);
+
+          card.append(top, itemsRow, barBg);
+          elOrdersBar.appendChild(card);
+          orderCardRefs.push({ id: o.id, tSpan, barFill });
+        }
+        updateOrderTimersUI();
+      }
+
+      function updateOrderTimersUI() {
+        for (const ref of orderCardRefs) {
+          const o = state.orders.find(x => x.id === ref.id);
+          if (!o) continue;
+          const pct = clamp((o.timeLeft / o.maxTime) * 100, 0, 100);
+          ref.tSpan.textContent = `${Math.ceil(o.timeLeft)}s`;
+          ref.barFill.style.width = `${pct}%`;
+          if (o.timeLeft <= 8) {
+            ref.tSpan.style.color = 'var(--error)';
+            ref.barFill.style.backgroundColor = 'var(--error)';
+          } else if (o.timeLeft <= 16) {
+            ref.tSpan.style.color = 'var(--warning)';
+            ref.barFill.style.backgroundColor = 'var(--warning)';
+          } else {
+            ref.tSpan.style.color = 'var(--foreground)';
+            ref.barFill.style.backgroundColor = 'var(--primary)';
+          }
+        }
+      }
+
+      function refreshHUD() {
+        const mins = Math.floor(state.shiftTimeLeft / 60);
+        const secs = Math.floor(state.shiftTimeLeft % 60);
+        elShift.textContent = `Shift ${state.shiftNumber}`;
+        elTime.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        elCash.textContent = `$${state.cash}`;
+        elScore.textContent = `Score ${state.score}`;
+        elOrdersCount.textContent = `Orders: ${state.totalOrdersCompleted}`;
+
+        const p = state.player;
+        const heldTxt = p.heldBox
+          ? `${SKUS[p.heldBox.sku].code} (${p.heldBox.weight}/${p.maxCarryWeight} kg)`
+          : `None (0/${p.maxCarryWeight} kg)`;
+        const cartState = p.pushingCart ? 'Pushing' : 'Free';
+        elStats.textContent =
+          `Held: ${heldTxt} · Cart: ${getCartTotalWeight()}/${state.cart.maxWeight} kg (${state.cart.boxes.length}/${state.cart.maxBoxes}, ${cartState}) · ${Math.round(getCurrentMoveSpeed())} px/s`;
+
+        btnDrop.disabled = !state.shiftActive || !p.heldBox;
+        if (state.manualDeliveryCooldown > 0) {
+          btnDelivery.textContent = `Wait (${Math.ceil(state.manualDeliveryCooldown)}s)`;
+          btnDelivery.disabled = true;
+        } else {
+          btnDelivery.textContent = '+ Delivery';
+          btnDelivery.disabled = !state.shiftActive || countInboundBoxes() >= 6;
+        }
+      }
+
+      // ─── Button Listeners ──────────────────────────────────────────────────
+      btnDelivery.addEventListener('click', () => {
+        if (!state.shiftActive || state.manualDeliveryCooldown > 0) return;
+        const n = spawnInboundDelivery(3);
+        if (n > 0) {
+          sfx.truck();
+          state.manualDeliveryCooldown = DELIVERY_COOLDOWN;
+          state.autoDeliveryTimer = 14;
+          addFloater(174, FLOOR_Y - 150, `+${n} BOXES`, '#60a5fa');
+          setStatus(`Delivery arrived: +${n} boxes unloaded onto the inbound pallet!`);
+        } else {
+          sfx.blocked();
+          setStatus('Inbound pallet is full (6/6 boxes).');
+        }
+        refreshHUD();
+      });
+
+      btnDrop.addEventListener('click', () => {
+        const p = state.player;
+        if (!state.shiftActive || !p.heldBox) return;
+        const box = p.heldBox;
+        p.heldBox = null;
+        box.location = 'FLOOR';
+        box.x = clamp(p.x + p.facing * 48, 64, WORLD_W - 64);
+        box.y = FLOOR_Y - BOX_H * 0.5;
+        state.pendingAction = null;
+        sfx.place();
+        setStatus(`Dropped ${SKUS[box.sku].code} on the floor.`);
+        refreshHUD();
+      });
+
+      btnSound.addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        btnSound.textContent = soundEnabled ? 'SFX On' : 'SFX Off';
+        if (soundEnabled) sfx.pick();
+      });
+
+      btnBuySpeed.addEventListener('click', () => {
+        const cost = SPEED_COSTS[state.speedLevel];
+        if (state.speedLevel >= MAX_UPGRADE_LEVEL || state.cash < cost) return;
+        state.cash -= cost;
+        state.speedLevel += 1;
+        applyUpgrades();
+        sfx.buy();
+        refreshShopUI();
+        refreshHUD();
+      });
+
+      btnBuyStrength.addEventListener('click', () => {
+        const cost = STRENGTH_COSTS[state.strengthLevel];
+        if (state.strengthLevel >= MAX_UPGRADE_LEVEL || state.cash < cost) return;
+        state.cash -= cost;
+        state.strengthLevel += 1;
+        applyUpgrades();
+        sfx.buy();
+        refreshShopUI();
+        refreshHUD();
+      });
+
+      btnBuyCart.addEventListener('click', () => {
+        const cost = CART_COSTS[state.cartLevel];
+        if (state.cartLevel >= MAX_UPGRADE_LEVEL || state.cash < cost) return;
+        state.cash -= cost;
+        state.cartLevel += 1;
+        applyUpgrades();
+        sfx.buy();
+        refreshShopUI();
+        refreshHUD();
+      });
+
+      btnNextShift.addEventListener('click', () => {
+        sfx.pick();
+        startShift(state.shiftNumber + 1);
+      });
+
+      // Quick-nav buttons (super handy on portrait phones)
+      document.getElementById('nav-inbound').addEventListener('click', () => {
+        if (!state.shiftActive) return;
+        walkToFloor(275);
+      });
+      document.getElementById('nav-cart').addEventListener('click', () => {
+        if (!state.shiftActive) return;
+        walkToFloor(state.cart.x);
+      });
+      document.getElementById('nav-shelf').addEventListener('click', () => {
+        if (!state.shiftActive) return;
+        walkToFloor(SHELF_X);
+      });
+      document.getElementById('nav-outbound').addEventListener('click', () => {
+        if (!state.shiftActive) return;
+        walkToFloor(980);
+      });
+
+      // ─── Canvas Sizing & Pointer Input ─────────────────────────────────────
+      function resizeCanvas() {
+        const rect = canvasWrap.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(1, Math.round(rect.width * dpr));
+        canvas.height = Math.max(1, Math.round(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // Fit height nicely; on narrow screens zoom in so boxes stay >= 42px tappable and pan camera smoothly!
+        const scaleByH = rect.height / WORLD_H;
+        const scaleByW = rect.width / WORLD_W;
+        if (rect.width >= 820) {
+          // Wide viewport: show entire warehouse
+          state.viewScale = Math.min(scaleByW, scaleByH);
+          state.viewW = WORLD_W;
+          state.camX = 0;
+          state.viewOffsetX = (rect.width - WORLD_W * state.viewScale) * 0.5;
+          state.viewOffsetY = (rect.height - WORLD_H * state.viewScale) * 0.5;
+        } else {
+          // Mobile / narrow viewport: crisp zoomed side-scroller following worker
+          state.viewScale = Math.max(scaleByH * 0.96, 0.68);
+          state.viewW = rect.width / state.viewScale;
+          state.viewOffsetX = 0;
+          state.viewOffsetY = rect.height - WORLD_H * state.viewScale;
+        }
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        const rect = canvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const wx = (sx - state.viewOffsetX) / state.viewScale + state.camX;
+        const wy = (sy - state.viewOffsetY) / state.viewScale;
+        handleWorldTap(wx, wy);
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('themechange', () => draw());
+
+      // ─── Update Loop ───────────────────────────────────────────────────────
+      function update(dt) {
+        if (state.outboundFlash > 0) state.outboundFlash = Math.max(0, state.outboundFlash - dt);
+
+        // Update floaters & box shake
+        for (let i = state.floaters.length - 1; i >= 0; i--) {
+          const f = state.floaters[i];
+          f.y -= 34 * dt;
+          f.life -= dt;
+          if (f.life <= 0) state.floaters.splice(i, 1);
+        }
+        for (const b of state.boxes) {
+          if (b.shakeTimer > 0) b.shakeTimer = Math.max(0, b.shakeTimer - dt);
+        }
+
+        if (!state.shiftActive) return;
+
+        // Shift timer
+        state.shiftTimeLeft = Math.max(0, state.shiftTimeLeft - dt);
+        if (state.manualDeliveryCooldown > 0) {
+          state.manualDeliveryCooldown = Math.max(0, state.manualDeliveryCooldown - dt);
+        }
+
+        // Order timers
+        let ordersChanged = false;
+        for (let i = state.orders.length - 1; i >= 0; i--) {
+          const o = state.orders[i];
+          o.timeLeft = Math.max(0, o.timeLeft - dt);
+          if (o.timeLeft <= 0) {
+            state.shiftOrdersMissed += 1;
+            setStatus(`Order #${o.id} expired! Focus on low-timer tickets first.`);
+            state.orders.splice(i, 1);
+            ordersChanged = true;
+          }
+        }
+        if (state.orders.length < 3) {
+          state.orderSpawnCooldown -= dt;
+          if (state.orderSpawnCooldown <= 0) {
+            spawnOrder();
+            state.orderSpawnCooldown = 2.0;
+            ordersChanged = true;
+          }
+        }
+        if (ordersChanged) rebuildOrderCards();
+        updateOrderTimersUI();
+
+        // Auto inbound delivery
+        state.autoDeliveryTimer -= dt;
+        if (state.autoDeliveryTimer <= 0 || (countInboundBoxes() <= 1 && state.autoDeliveryTimer < 10)) {
+          const n = spawnInboundDelivery(3);
+          state.autoDeliveryTimer = 14;
+          if (n > 0) {
+            sfx.truck();
+            addFloater(174, FLOOR_Y - 150, `+${n} BOXES`, '#60a5fa');
+            setStatus(`Inbound truck arrived: +${n} boxes unloaded onto pallet.`);
+          }
+        }
+
+        // Player movement
+        const p = state.player;
+        if (p.hasTarget) {
+          const dx = p.targetX - p.x;
+          if (Math.abs(dx) <= 5) {
+            p.x = p.targetX;
+            p.hasTarget = false;
+            state.walkMarker.visible = false;
+            if (state.pendingAction) {
+              const fn = state.pendingAction;
+              state.pendingAction = null;
+              fn();
+            }
+          } else {
+            p.facing = dx > 0 ? 1 : -1;
+            const spd = getCurrentMoveSpeed();
+            const step = Math.min(spd * dt, Math.abs(dx));
+            p.x += Math.sign(dx) * step;
+            p.walkPhase += dt * (spd * 0.055);
+            if (p.pushingCart) state.cart.wheelAngle += Math.sign(dx) * step * 0.12;
+          }
+        }
+        p.x = clamp(p.x, getEffectiveMinX(), getEffectiveMaxX());
+
+        if (p.heldBox) {
+          p.heldBox.x = p.x + p.facing * 36;
+          p.heldBox.y = p.y - 12 + (p.hasTarget ? Math.sin(p.walkPhase * 2) * 2 : 0);
+        }
+        if (p.pushingCart) {
+          state.cart.x = clamp(p.x + p.cartAttachSide * state.cart.followOffset, 84, WORLD_W - 84);
+          layoutCartBoxes();
+        }
+
+        // Smooth camera follow on narrow screens
+        if (state.viewW < WORLD_W) {
+          const focusX = p.pushingCart ? (p.x + state.cart.x) * 0.5 : p.x;
+          state.camTargetX = clamp(focusX - state.viewW * 0.5, 0, WORLD_W - state.viewW);
+          state.camX += (state.camTargetX - state.camX) * Math.min(1, dt * 8);
+        } else {
+          state.camX = 0;
+        }
+
+        refreshHUD();
+        if (state.shiftTimeLeft <= 0) endShift();
+      }
+
+      // ─── Canvas Rendering (Theme-Aware Crisp Vector Art) ───────────────────
+      function getCanvasPalette() {
+        const isLight = document.documentElement.classList.contains('light');
+        return isLight ? {
+          wall: '#eef2f7',
+          beam: '#dce4ef',
+          floor: '#cbd5e1',
+          floorLine: '#94a3b8',
+          text: '#1e293b',
+          mutedText: '#475569',
+          shelfFrame: '#64748b',
+          shelfDeck: '#475569',
+          slotEmpty: 'rgba(37, 99, 235, 0.14)',
+          slotEmptyHighlight: 'rgba(37, 99, 235, 0.30)',
+          slotBorder: 'rgba(37, 99, 235, 0.45)',
+          inboundBg: 'rgba(37, 99, 235, 0.08)',
+          inboundTitle: '#1d4ed8',
+          outboundBg: 'rgba(16, 185, 129, 0.10)',
+          outboundTitle: '#047857',
+        } : {
+          wall: '#141a24',
+          beam: '#1c2433',
+          floor: '#252c38',
+          floorLine: '#3f4b5e',
+          text: '#e6edf7',
+          mutedText: '#94a3b8',
+          shelfFrame: '#4a5568',
+          shelfDeck: '#64748b',
+          slotEmpty: 'rgba(56, 189, 248, 0.14)',
+          slotEmptyHighlight: 'rgba(56, 189, 248, 0.30)',
+          slotBorder: 'rgba(96, 165, 250, 0.40)',
+          inboundBg: 'rgba(59, 130, 246, 0.14)',
+          inboundTitle: '#93c5fd',
+          outboundBg: 'rgba(16, 185, 129, 0.14)',
+          outboundTitle: '#6ee7b7',
+        };
+      }
+
+      function drawRoundRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+      }
+
+      function draw() {
+        const rect = canvasWrap.getBoundingClientRect();
+        const pal = getCanvasPalette();
+        ctx.clearRect(0, 0, rect.width, rect.height);
+
+        // Backdrop fill
+        ctx.fillStyle = pal.wall;
+        ctx.fillRect(0, 0, rect.width, rect.height);
+
+        ctx.save();
+        ctx.translate(state.viewOffsetX, state.viewOffsetY);
+        ctx.scale(state.viewScale, state.viewScale);
+        ctx.translate(-state.camX, 0);
+
+        // Architectural background pillars
+        ctx.fillStyle = pal.beam;
+        for (let px = 40; px < WORLD_W; px += 220) {
+          ctx.fillRect(px, 0, 14, FLOOR_Y);
+        }
+        ctx.fillRect(0, 48, WORLD_W, 12);
+
+        // Floor
+        ctx.fillStyle = pal.floor;
+        ctx.fillRect(0, FLOOR_Y, WORLD_W, WORLD_H - FLOOR_Y + 200);
+        ctx.fillStyle = pal.floorLine;
+        ctx.fillRect(0, FLOOR_Y, WORLD_W, 4);
+
+        // Inbound Dock Zone
+        ctx.fillStyle = pal.inboundBg;
+        drawRoundRect(INBOUND_ZONE.x, INBOUND_ZONE.y, INBOUND_ZONE.w, INBOUND_ZONE.h, 10);
+        ctx.fill();
+        ctx.fillStyle = pal.inboundTitle;
+        ctx.font = 'bold 14px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('INBOUND DOCK', INBOUND_ZONE.x + INBOUND_ZONE.w * 0.5, INBOUND_ZONE.y + 24);
+
+        // Wooden Pallet
+        ctx.fillStyle = '#8b5a2b';
+        drawRoundRect(PALLET_RECT.x, PALLET_RECT.y, PALLET_RECT.w, PALLET_RECT.h, 3);
+        ctx.fill();
+        ctx.fillStyle = '#5c3a1b';
+        ctx.fillRect(PALLET_RECT.x + 12, PALLET_RECT.y + 10, 18, 10);
+        ctx.fillRect(PALLET_RECT.x + PALLET_RECT.w * 0.5 - 9, PALLET_RECT.y + 10, 18, 10);
+        ctx.fillRect(PALLET_RECT.x + PALLET_RECT.w - 30, PALLET_RECT.y + 10, 18, 10);
+
+        // Storage Shelf
+        ctx.fillStyle = pal.shelfFrame;
+        ctx.fillRect(SHELF_X - 146, FLOOR_Y - 220, 12, 220);
+        ctx.fillRect(SHELF_X + 134, FLOOR_Y - 220, 12, 220);
+        ctx.fillRect(SHELF_X - 146, FLOOR_Y - 220, 292, 12);
+        ctx.fillStyle = pal.shelfDeck;
+        ctx.fillRect(SHELF_X - 146, FLOOR_Y - 36, 292, 12);
+        ctx.fillRect(SHELF_X - 146, FLOOR_Y - 124, 292, 12);
+
+        ctx.fillStyle = pal.text;
+        ctx.font = 'bold 14px system-ui, sans-serif';
+        ctx.fillText('STORAGE SHELF (+$5 Bonus)', SHELF_X, FLOOR_Y - 232);
+
+        // Shelf Slots
+        const holding = Boolean(state.player.heldBox);
+        SHELF_SLOTS.forEach((slot, idx) => {
+          const empty = state.shelfBoxes[idx] === null;
+          ctx.fillStyle = empty ? (holding ? pal.slotEmptyHighlight : pal.slotEmpty) : 'rgba(100,116,139,0.10)';
+          drawRoundRect(slot.x - SLOT_W * 0.5, slot.y - SLOT_H * 0.5, SLOT_W, SLOT_H, 6);
+          ctx.fill();
+          if (empty && holding) {
+            ctx.strokeStyle = pal.slotBorder;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        });
+
+        // Outbound Dock Zone
+        const flashAlpha = state.outboundFlash > 0 ? (state.outboundFlash / 0.4) * 0.35 : 0;
+        ctx.fillStyle = flashAlpha > 0 ? `rgba(52, 211, 153, ${0.18 + flashAlpha})` : pal.outboundBg;
+        drawRoundRect(OUTBOUND_ZONE.x, OUTBOUND_ZONE.y, OUTBOUND_ZONE.w, OUTBOUND_ZONE.h, 10);
+        ctx.fill();
+        if (holding) {
+          ctx.strokeStyle = 'rgba(52, 211, 153, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.fillStyle = pal.outboundTitle;
+        ctx.font = 'bold 14px system-ui, sans-serif';
+        ctx.fillText('OUTBOUND DOCK', OUTBOUND_ZONE.x + OUTBOUND_ZONE.w * 0.5, OUTBOUND_ZONE.y + 24);
+        ctx.font = '12px system-ui, sans-serif';
+        ctx.fillText('Deliver matching SKU to SHIP!', OUTBOUND_ZONE.x + OUTBOUND_ZONE.w * 0.5, OUTBOUND_ZONE.y + 44);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(OUTBOUND_ZONE.x + 16, FLOOR_Y - 6, OUTBOUND_ZONE.w - 32, 6);
+
+        // Walk Marker
+        if (state.walkMarker.visible) {
+          ctx.fillStyle = '#facc15';
+          drawRoundRect(state.walkMarker.x - 10, FLOOR_Y - 5, 20, 5, 2);
+          ctx.fill();
+        }
+
+        // PushCart
+        drawCart(pal);
+
+        // Boxes (non-held first, held drawn on top of player)
+        for (const b of state.boxes) {
+          if (b !== state.player.heldBox) drawBox(b);
+        }
+
+        // Worker
+        drawPlayer(pal);
+
+        // Held box on top
+        if (state.player.heldBox) drawBox(state.player.heldBox);
+
+        // Floating reward/status popups
+        for (const f of state.floaters) {
+          ctx.save();
+          ctx.globalAlpha = clamp(f.life / f.maxLife, 0, 1);
+          ctx.font = 'bold 15px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+          ctx.strokeText(f.text, f.x, f.y);
+          ctx.fillStyle = f.color;
+          ctx.fillText(f.text, f.x, f.y);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      function drawCart(pal) {
+        const c = state.cart;
+        const active = state.player.pushingCart;
+        ctx.save();
+        ctx.translate(c.x, c.y);
+
+        // Handle
+        ctx.fillStyle = active ? '#38bdf8' : '#94a3b8';
+        ctx.fillRect(-72, -56, 8, 46);
+        drawRoundRect(-84, -60, 22, 9, 3);
+        ctx.fill();
+
+        // Deck
+        ctx.fillStyle = active ? '#0ea5e9' : '#e08b24';
+        drawRoundRect(-74, -12, 148, 16, 4);
+        ctx.fill();
+
+        // Wheels
+        [-50, 50].forEach(wx => {
+          ctx.save();
+          ctx.translate(wx, 11);
+          ctx.rotate(c.wheelAngle);
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath();
+          ctx.arc(0, 0, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(-6, 0);
+          ctx.lineTo(6, 0);
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // Label under cart
+        ctx.fillStyle = pal.text;
+        ctx.font = 'bold 12px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          `Cart ${getCartTotalWeight()}/${c.maxWeight}kg (${c.boxes.length}/${c.maxBoxes})${active ? ' ★' : ''}`,
+          0, 38
+        );
+        ctx.restore();
+      }
+
+      function drawBox(b) {
+        const info = SKUS[b.sku];
+        const blocked = hasBoxAboveOnPallet(b);
+        const shakeX = b.shakeTimer > 0 ? Math.sin(b.shakeTimer * 55) * 4 : 0;
+
+        ctx.save();
+        ctx.translate(b.x + shakeX, b.y);
+
+        // Border / highlight
+        if (b.location === 'HELD') ctx.fillStyle = '#fde047';
+        else if (blocked) ctx.fillStyle = '#ef4444';
+        else if (b.isHeavyBonus) ctx.fillStyle = '#fbbf24';
+        else ctx.fillStyle = '#0f172a';
+        drawRoundRect(-BOX_W * 0.5, -BOX_H * 0.5, BOX_W, BOX_H, 6);
+        ctx.fill();
+
+        // Inner fill
+        ctx.fillStyle = b.isHeavyBonus ? info.heavyColor : info.color;
+        drawRoundRect(-BOX_W * 0.5 + 3, -BOX_H * 0.5 + 3, BOX_W - 6, BOX_H - 6, 4);
+        ctx.fill();
+
+        // Subtle cardboard tape highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillRect(-BOX_W * 0.5 + 3, -BOX_H * 0.5 + 3, BOX_W - 6, 7);
+
+        // Text with crisp outline
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.72)';
+        ctx.fillStyle = '#ffffff';
+        const topTxt = `${info.code}${b.isHeavyBonus ? '★' : ''}`;
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.strokeText(topTxt, 0, -3);
+        ctx.fillText(topTxt, 0, -3);
+
+        ctx.font = 'bold 11px monospace';
+        const wTxt = `${b.weight} kg`;
+        ctx.strokeText(wTxt, 0, 14);
+        ctx.fillText(wTxt, 0, 14);
+
+        if (blocked) {
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          drawRoundRect(-BOX_W * 0.5 + 3, -BOX_H * 0.5 + 3, BOX_W - 6, BOX_H - 6, 4);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawPlayer(pal) {
+        const p = state.player;
+        const bob = p.hasTarget ? Math.abs(Math.sin(p.walkPhase * 2)) * -4 : 0;
+        const legSwing = p.hasTarget ? Math.sin(p.walkPhase * 2) * 6 : 0;
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+
+        // Subtle ring cue when pushing cart (tap worker to release!)
+        if (p.pushingCart) {
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 4]);
+          drawRoundRect(-25, -52, 50, 96, 10);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = 'bold 11px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('Tap to drop cart', 0, -58);
+        }
+
+        // Legs
+        ctx.fillStyle = '#1e293b';
+        drawRoundRect(-11 + legSwing, 22, 9, 18, 3);
+        ctx.fill();
+        drawRoundRect(2 - legSwing, 22, 9, 18, 3);
+        ctx.fill();
+
+        // Torso / Hi-Vis Warehouse Vest
+        ctx.fillStyle = '#2563eb';
+        drawRoundRect(-17, -14 + bob, 34, 39, 7);
+        ctx.fill();
+        // Hi-vis stripes
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(-17, 4 + bob, 34, 5);
+        ctx.fillRect(-17, 13 + bob, 34, 4);
+
+        // Head
+        ctx.fillStyle = '#f1d2b6';
+        drawRoundRect(-11, -38 + bob, 22, 22, 7);
+        ctx.fill();
+
+        // Hard hat
+        ctx.fillStyle = '#f59e0b';
+        drawRoundRect(-13, -44 + bob, 26, 11, 5);
+        ctx.fill();
+        ctx.fillRect(p.facing > 0 ? -4 : -16, -36 + bob, 20, 4);
+
+        // Eye / facing cue
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(p.facing > 0 ? 4 : -8, -30 + bob, 4, 4);
+
+        ctx.restore();
+      }
+
+      // ─── Main Loop Bootstrap ───────────────────────────────────────────────
+      let lastTime = performance.now();
+      function frame(now) {
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        update(dt);
+        draw();
+        requestAnimationFrame(frame);
+      }
+
+      applyUpgrades();
+      resizeCanvas();
+      startShift(1);
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
