@@ -20,17 +20,17 @@
           <span id="hud-shift" class="px-2 py-0.5 rounded-md bg-[var(--secondary)] text-[var(--secondary-foreground)]">Shift 1</span>
           <span id="hud-time" class="font-mono text-[var(--foreground)]">02:00</span>
           <span id="hud-cash" class="text-[var(--success)] font-mono font-bold">$0</span>
-          <span id="hud-waiting" class="hidden px-2 py-0.5 rounded-md bg-red-600 text-white font-mono text-xs animate-pulse">Delivery Waiting: 1</span>
+          <span id="hud-waiting" style="display:none;" class="px-2 py-0.5 rounded-md bg-red-600 text-white font-mono text-xs animate-pulse">Delivery Waiting: 1</span>
           <span id="hud-unshelved" class="text-[var(--warning)] font-mono text-xs">Unshelved: 0</span>
         </div>
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5 flex-wrap">
           <button id="btn-pace" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition">
             Pace: Fast
           </button>
           <button id="btn-delivery" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
             + Truck
           </button>
-          <button id="btn-recycle" type="button" class="hidden px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--error)] border border-[var(--border)] active:scale-95 transition">
+          <button id="btn-recycle" type="button" style="display:none;" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--error)] border border-[var(--border)] active:scale-95 transition">
             Clear Pallet
           </button>
           <button id="btn-drop" type="button" disabled class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
@@ -53,7 +53,7 @@
     </header>
 
     <!-- Main Warehouse Canvas Stage -->
-    <main class="relative bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden flex flex-col flex-1">
+    <main id="game-stage" class="relative bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden flex flex-col flex-1">
       <div id="canvas-wrap" class="relative w-full h-[390px] sm:h-[470px] md:h-[510px]">
         <canvas id="game-canvas" class="w-full h-full"></canvas>
       </div>
@@ -82,12 +82,10 @@
         </p>
       </div>
     </main>
-  </div>
 
-  <!-- End-of-Shift Summary & Upgrade Shop Modal -->
-  <div id="shop-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-3">
-    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl w-full max-w-lg p-4 sm:p-5 flex flex-col gap-3 max-h-[92vh] overflow-y-auto shadow-2xl">
-      <div class="text-center space-y-1">
+    <!-- Between-Shifts Summary & Upgrade Shop (In-Flow View — Works Reliably on All Mobile Screens) -->
+    <section id="shop-modal" style="display:none;" class="bg-[var(--card)] border border-[var(--border)] rounded-2xl w-full max-w-xl mx-auto p-4 sm:p-5 flex-col gap-3.5 shadow-lg">
+      <div class="text-center space-y-1.5">
         <h2 id="shop-title" class="text-lg sm:text-xl font-bold text-[var(--foreground)]">Shift 1 Complete!</h2>
         <div id="shop-breakdown" class="text-xs sm:text-sm bg-[var(--background)] border border-[var(--card-border)] rounded-xl p-2.5 space-y-1 text-left font-mono">
           <div class="flex justify-between">
@@ -114,7 +112,7 @@
       </div>
 
       <div class="space-y-2">
-        <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Warehouse Upgrades</h3>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Between-Shifts Upgrade Shop</h3>
 
         <!-- Rack Upgrade -->
         <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--card-border)]">
@@ -173,11 +171,11 @@
       </div>
 
       <div class="flex gap-2 pt-1">
-        <button id="btn-next-shift" type="button" class="flex-1 py-2.5 px-4 rounded-xl text-sm font-bold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-[0.98] transition">
+        <button id="btn-next-shift" type="button" class="flex-1 py-3 px-4 rounded-xl text-sm font-bold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-[0.98] transition">
           Start Shift 2 →
         </button>
       </div>
-    </div>
+    </section>
   </div>
 
   <script>
@@ -275,13 +273,13 @@
       const DOCK_WAIT_TICK_SECONDS = 3.0;
       const DOCK_WAIT_FEE_PER_TRUCK = 3;
 
-      const SHIFT_DURATION_BASE = 120;
+      const SHIFT_DURATION_BASE = 90;
       const AUTO_DELIVERY_INTERVAL = 26;
       const MANUAL_DELIVERY_COOLDOWN = 7;
       const MAX_ACTIVE_INVOICES = 2;
-      const FIRST_ORDER_DELAY = 22;
-      const ORDER_INTERVAL_MIN = 35;
-      const ORDER_INTERVAL_MAX = 46;
+      const FIRST_ORDER_DELAY = 18;
+      const ORDER_INTERVAL_MIN = 32;
+      const ORDER_INTERVAL_MAX = 42;
 
       // ─── Web Audio Synthesizer ─────────────────────────────────────────────
       let audioCtx = null;
@@ -289,28 +287,36 @@
 
       function ensureAudio() {
         if (!soundEnabled) return null;
-        if (!audioCtx) {
-          const Ctx = window.AudioContext || window.webkitAudioContext;
-          if (Ctx) audioCtx = new Ctx();
+        try {
+          if (!audioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) audioCtx = new Ctx();
+          }
+          if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+          return audioCtx;
+        } catch (_) {
+          return null;
         }
-        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
-        return audioCtx;
       }
 
       function playTone(freq, dur, type = 'sine', vol = 0.08, delay = 0) {
-        const ctx = ensureAudio();
-        if (!ctx) return;
-        const now = ctx.currentTime + delay;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freq, now);
-        gain.gain.setValueAtTime(vol, now);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + dur);
+        try {
+          const ctx = ensureAudio();
+          if (!ctx) return;
+          const now = ctx.currentTime + delay;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(vol, now);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + dur);
+        } catch (_) {}
       }
 
       const sfx = {
@@ -440,6 +446,7 @@
       };
 
       // ─── DOM References ────────────────────────────────────────────────────
+      const gameStage = document.getElementById('game-stage');
       const canvas = document.getElementById('game-canvas');
       const canvasWrap = document.getElementById('canvas-wrap');
       const ctx = canvas.getContext('2d');
@@ -2137,7 +2144,9 @@
         state.activeOrderId = null;
         state.orderSpawnCooldown = FIRST_ORDER_DELAY;
         state.shiftActive = true;
-        shopModal.classList.add('hidden');
+        shopModal.style.display = 'none';
+        gameStage.style.display = 'flex';
+        resizeCanvas();
 
         // Spawn an incoming pallet right at shift start if Inbound is clear
         if (!isInboundDockBlocked()) {
@@ -2149,6 +2158,7 @@
       }
 
       function endShift() {
+        if (!state.shiftActive) return;
         state.shiftActive = false;
         state.pendingAction = null;
         state.player.hasTarget = false;
@@ -2182,7 +2192,9 @@
 
         refreshHUD();
         refreshShopUI();
-        shopModal.classList.remove('hidden');
+        gameStage.style.display = 'none';
+        shopModal.style.display = 'flex';
+        try { window.scrollTo(0, 0); } catch (_) {}
       }
 
       function refreshShopUI() {
@@ -2282,10 +2294,10 @@
         elCash.textContent = `$${state.cash}`;
 
         if (state.waitingDeliveries > 0) {
-          elWaiting.classList.remove('hidden');
+          elWaiting.style.display = 'inline-block';
           elWaiting.textContent = `Delivery Waiting: ${state.waitingDeliveries} (-$${DOCK_WAIT_FEE_PER_TRUCK * state.waitingDeliveries}/3s)`;
         } else {
-          elWaiting.classList.add('hidden');
+          elWaiting.style.display = 'none';
         }
 
         const unshelved = countUnshelvedBoxes();
@@ -2327,9 +2339,7 @@
 
         const canDrop = Boolean(carriedBox || p.carriedPallet || (p.drivingForklift && state.forklift.carriedPallet));
         btnDrop.disabled = !state.shiftActive || !canDrop;
-
-        if (state.shiftActive && p.carriedPallet) btnRecycle.classList.remove('hidden');
-        else btnRecycle.classList.add('hidden');
+        btnRecycle.style.display = (state.shiftActive && p.carriedPallet) ? 'inline-block' : 'none';
 
         if (state.manualDeliveryCooldown > 0) {
           btnDelivery.textContent = `Wait (${Math.ceil(state.manualDeliveryCooldown)}s)`;
