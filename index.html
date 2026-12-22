@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Warehouse Logistics — HTML5 Physics Game</title>
+  <title>Warehouse Logistics — Pallet Racking & Physics</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -20,7 +20,7 @@
           <span id="hud-shift" class="px-2 py-0.5 rounded-md bg-[var(--secondary)] text-[var(--secondary-foreground)]">Shift 1</span>
           <span id="hud-time" class="font-mono text-[var(--foreground)]">02:00</span>
           <span id="hud-cash" class="text-[var(--success)] font-mono font-bold">$0</span>
-          <span id="hud-orders-count" class="text-[var(--muted-foreground)] font-mono">Shipped: 0</span>
+          <span id="hud-waiting" class="hidden px-2 py-0.5 rounded-md bg-red-600 text-white font-mono text-xs animate-pulse">Delivery Waiting: 1</span>
           <span id="hud-unshelved" class="text-[var(--warning)] font-mono text-xs">Unshelved: 0</span>
         </div>
         <div class="flex items-center gap-1.5">
@@ -28,7 +28,10 @@
             Pace: Fast
           </button>
           <button id="btn-delivery" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
-            + Delivery
+            + Truck
+          </button>
+          <button id="btn-recycle" type="button" class="hidden px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--error)] border border-[var(--border)] active:scale-95 transition">
+            Clear Pallet
           </button>
           <button id="btn-drop" type="button" disabled class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
             Drop
@@ -41,17 +44,17 @@
 
       <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs border-t border-[var(--card-border)] pt-1.5">
         <div id="hud-stats" class="text-[var(--muted-foreground)] font-mono tabular-nums">
-          Hands (0/24 kg) · Pallet: 0 boxes · Rack: 0/2
+          Hands (0/24 kg) · Rack: 0/2 bays (0 boxes)
         </div>
         <div id="hud-status" class="text-[var(--foreground)] font-medium truncate max-w-full">
-          Stack &amp; balance boxes on your pallet! Use the Pallet Jack to haul loaded pallets.
+          Haul incoming pallets out of Inbound &amp; into Rack bays before the next truck arrives!
         </div>
       </div>
     </header>
 
     <!-- Main Warehouse Canvas Stage -->
     <main class="relative bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden flex flex-col flex-1">
-      <div id="canvas-wrap" class="relative w-full h-[380px] sm:h-[460px] md:h-[500px]">
+      <div id="canvas-wrap" class="relative w-full h-[390px] sm:h-[470px] md:h-[510px]">
         <canvas id="game-canvas" class="w-full h-full"></canvas>
       </div>
 
@@ -75,7 +78,7 @@
           </button>
         </div>
         <p class="text-xs text-[var(--muted-foreground)] hidden lg:block">
-          Empty pallet moves by hand · Loaded pallet needs Pallet Jack · Tap exact spot on pallet to balance · Use Careful pace for tall stacks!
+          Rack whole pallets to maximize storage (watch bay height!) · Clear Inbound so waiting trucks don't fine you
         </p>
       </div>
     </main>
@@ -92,11 +95,15 @@
             <span id="bd-orders" class="text-[var(--success)]">0 (+$0)</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-[var(--muted-foreground)]">Stocked Rack Bonus (+$5 ea)</span>
+            <span class="text-[var(--muted-foreground)]">Stocked Rack Bonus (+$5/box)</span>
             <span id="bd-storage" class="text-[var(--success)]">0 (+$0)</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-[var(--muted-foreground)]">Unshelved Penalty (-$10 ea)</span>
+            <span class="text-[var(--muted-foreground)]">Dock Wait Fees</span>
+            <span id="bd-dock" class="text-[var(--error)]">-$0</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[var(--muted-foreground)]">Unshelved Penalty (-$10/box)</span>
             <span id="bd-penalty" class="text-[var(--error)]">0 (-$0)</span>
           </div>
           <div class="flex justify-between border-t border-[var(--card-border)] pt-1 font-bold">
@@ -113,7 +120,7 @@
         <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--card-border)]">
           <div class="min-w-0">
             <div id="upg-rack-title" class="text-xs sm:text-sm font-semibold text-[var(--foreground)]">Storage Rack (Lv.1 → 2)</div>
-            <div id="upg-rack-desc" class="text-xs text-[var(--muted-foreground)]">Adds Tier 2 shelf (2 → 4 box capacity)</div>
+            <div id="upg-rack-desc" class="text-xs text-[var(--muted-foreground)]">Adds Tier 2 bays (2 → 4 pallet bays)</div>
           </div>
           <button id="btn-buy-rack" type="button" class="shrink-0 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
             Buy $65
@@ -124,14 +131,14 @@
         <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--card-border)]">
           <div class="min-w-0">
             <div id="upg-forklift-title" class="text-xs sm:text-sm font-semibold text-[var(--foreground)]">Forklift (Unlock)</div>
-            <div id="upg-forklift-desc" class="text-xs text-[var(--muted-foreground)]">Required for Tier 3 high shelves · 100 kg lift · Fast drive</div>
+            <div id="upg-forklift-desc" class="text-xs text-[var(--muted-foreground)]">Hoist whole pallets to Tier 2 &amp; tall Tier 3 bays · 100 kg lift</div>
           </div>
           <button id="btn-buy-forklift" type="button" class="shrink-0 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
             Buy $120
           </button>
         </div>
 
-        <!-- Pallet Jack Stabilizer -->
+        <!-- Pallet Jack Suspension -->
         <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--card-border)]">
           <div class="min-w-0">
             <div id="upg-jack-title" class="text-xs sm:text-sm font-semibold text-[var(--foreground)]">Jack Suspension (Lv.1 → 2)</div>
@@ -189,52 +196,56 @@
 
       // ─── Constants & World Layout ──────────────────────────────────────────
       const WORLD_W = 1280;
-      const WORLD_H = 480;
-      const FLOOR_Y = 420;
+      const WORLD_H = 500;
+      const FLOOR_Y = 442;
       const GRAVITY = 980;
 
-      const PALLET_W = 160;
-      const PALLET_H = 18;
-      const JACK_FORK_W = 116;
+      // Pallet & Jack geometry (compact enough that whole pallets rack neatly!)
+      const PALLET_W = 112;
+      const PALLET_H = 14;
+      const JACK_FORK_W = 104;
 
-      const INBOUND_ZONE = { x: 24, y: 148, w: 268, h: FLOOR_Y - 148 };
+      const INBOUND_ZONE = { x: 20, y: 150, w: 200, h: FLOOR_Y - 150 };
+      const INBOUND_PALLET_X = 120;
 
-      // Upgradeable Storage Rack Geometry (centered at SHELF_X)
-      const SHELF_X = 612;
-      const RACK_TIER_DECK_YS = [FLOOR_Y - 28, FLOOR_Y - 94, FLOOR_Y - 160];
-      const RACK_TIER_SLOT_YS = [FLOOR_Y - 51, FLOOR_Y - 117, FLOOR_Y - 183];
-      const SLOT_W = 70;
-      const SLOT_H = 52;
+      // Upgradeable Pallet Storage Rack (centered at SHELF_X = 590)
+      // Tier 1 (ground level — Pallet Jack or Forklift!): deck top 434, clear height 92px
+      // Tier 2 (mid level — loose box by hand, whole pallet by Forklift!): deck top 332, clear height 92px
+      // Tier 3 (High Bay — Forklift Only! Extra-tall clearance!): deck top 230, clear height 116px
+      const SHELF_X = 590;
+      const RACK_TIER_DECK_YS = [FLOOR_Y - 8, FLOOR_Y - 110, FLOOR_Y - 212];
+      const RACK_TIER_CLEAR_H = [92, 92, 116];
+      const SLOT_W = 118;
 
       const RACK_SLOTS = [
-        { tier: 1, col: 0, requiresForklift: false },
-        { tier: 1, col: 1, requiresForklift: false },
-        { tier: 2, col: 0, requiresForklift: false },
-        { tier: 2, col: 1, requiresForklift: false },
-        { tier: 3, col: 0, requiresForklift: true  },
-        { tier: 3, col: 1, requiresForklift: true  },
-        { tier: 1, col: 2, requiresForklift: false },
-        { tier: 2, col: 2, requiresForklift: false },
-        { tier: 3, col: 2, requiresForklift: true  },
+        { tier: 1, col: 0, requiresForkliftForBox: false, requiresForkliftForPallet: false },
+        { tier: 1, col: 1, requiresForkliftForBox: false, requiresForkliftForPallet: false },
+        { tier: 2, col: 0, requiresForkliftForBox: false, requiresForkliftForPallet: true  },
+        { tier: 2, col: 1, requiresForkliftForBox: false, requiresForkliftForPallet: true  },
+        { tier: 3, col: 0, requiresForkliftForBox: true,  requiresForkliftForPallet: true  },
+        { tier: 3, col: 1, requiresForkliftForBox: true,  requiresForkliftForPallet: true  },
+        { tier: 1, col: 2, requiresForkliftForBox: false, requiresForkliftForPallet: false },
+        { tier: 2, col: 2, requiresForkliftForBox: false, requiresForkliftForPallet: true  },
+        { tier: 3, col: 2, requiresForkliftForBox: true,  requiresForkliftForPallet: true  },
       ];
 
-      // Invoice Dispatch Board pinned beside Outbound lane
-      const INVOICE_BOARD = { x: 774, y: 196, w: 188, h: 124 };
-      const INVOICE_W = 54;
-      const INVOICE_H = 78;
+      // Invoice Dispatch Board beside Outbound lane
+      const INVOICE_BOARD = { x: 804, y: 206, w: 170, h: 124 };
+      const INVOICE_W = 52;
+      const INVOICE_H = 76;
       const INVOICE_SPOTS = [
-        { x: 808, y: 266 },
-        { x: 868, y: 266 },
-        { x: 928, y: 266 },
+        { x: 836, y: 276 },
+        { x: 890, y: 276 },
+        { x: 944, y: 276 },
       ];
 
       // Outbound Lane (4 staging spots)
-      const OUTBOUND_ZONE = { x: 974, y: 148, w: 280, h: FLOOR_Y - 148 };
+      const OUTBOUND_ZONE = { x: 988, y: 150, w: 272, h: FLOOR_Y - 150 };
       const OUTBOUND_SLOTS = [
-        { x: 1012, y: FLOOR_Y - 23 },
-        { x: 1080, y: FLOOR_Y - 23 },
-        { x: 1148, y: FLOOR_Y - 23 },
-        { x: 1216, y: FLOOR_Y - 23 },
+        { x: 1024, y: FLOOR_Y - 22 },
+        { x: 1090, y: FLOOR_Y - 22 },
+        { x: 1156, y: FLOOR_Y - 22 },
+        { x: 1222, y: FLOOR_Y - 22 },
       ];
 
       const SKU_LIST = ['RED', 'BLUE', 'GREEN', 'GOLD'];
@@ -245,10 +256,11 @@
         GOLD:  { code: 'GLD', name: 'Parts', color: '#d9a126', heavyColor: '#ae7912', minW: 14, maxW: 23 },
       };
 
+      // Compact weight-scaled box dimensions so multiple boxes fit neatly on a 112px pallet & inside 92px/116px rack bays!
       function getBoxDimensions(weight) {
-        if (weight <= 12) return { w: 46, h: 34 };
-        if (weight <= 19) return { w: 58, h: 44 };
-        return { w: 68, h: 52 };
+        if (weight <= 12) return { w: 42, h: 30 };  // Small (2x2 fits easily in 92px bay!)
+        if (weight <= 19) return { w: 50, h: 37 };  // Medium (2x2 = 74+14=88px fits 92px bay!)
+        return { w: 58, h: 46 };                     // Large (2-high = 92+14=106px needs Tier 3 116px bay!)
       }
 
       const MAX_UPGRADE_LEVEL = 4;
@@ -260,13 +272,15 @@
 
       const UNSHELVED_PENALTY_PER_BOX = 10;
       const STORAGE_BONUS_PER_BOX = 5;
+      const DOCK_WAIT_TICK_SECONDS = 3.0;
+      const DOCK_WAIT_FEE_PER_TRUCK = 3;
+
       const SHIFT_DURATION_BASE = 120;
-      const AUTO_DELIVERY_INTERVAL = 24;
-      const EMPTY_PALLET_MIN_WAIT = 8;
+      const AUTO_DELIVERY_INTERVAL = 26;
       const MANUAL_DELIVERY_COOLDOWN = 7;
       const MAX_ACTIVE_INVOICES = 2;
-      const FIRST_ORDER_DELAY = 20;
-      const ORDER_INTERVAL_MIN = 34;
+      const FIRST_ORDER_DELAY = 22;
+      const ORDER_INTERVAL_MIN = 35;
       const ORDER_INTERVAL_MAX = 46;
 
       // ─── Web Audio Synthesizer ─────────────────────────────────────────────
@@ -312,9 +326,10 @@
         forklift: () => { playTone(165, 0.10, 'sawtooth', 0.05); playTone(220, 0.12, 'triangle', 0.06, 0.06); },
         lift:     () => { playTone(260, 0.12, 'sine', 0.06); playTone(390, 0.14, 'sine', 0.06, 0.08); },
         blocked:  () => { playTone(150, 0.11, 'sawtooth', 0.07); playTone(120, 0.12, 'sawtooth', 0.06, 0.09); },
+        dockWarn: () => playTone(200, 0.09, 'sawtooth', 0.05),
         order:    () => { playTone(523, 0.08, 'triangle', 0.10); playTone(659, 0.09, 'triangle', 0.10, 0.07); playTone(784, 0.18, 'triangle', 0.11, 0.14); },
         penalty:  () => { playTone(220, 0.14, 'sawtooth', 0.07); playTone(165, 0.22, 'sawtooth', 0.07, 0.12); },
-        truck:    () => { playTone(185, 0.13, 'sawtooth', 0.045); playTone(145, 0.16, 'sawtooth', 0.045, 0.11); },
+        truck:    () => { playTone(185, 0.13, 'sawtooth', 0.05); playTone(145, 0.16, 'sawtooth', 0.05, 0.11); },
         buy:      () => { playTone(587, 0.08, 'sine', 0.10); playTone(880, 0.16, 'sine', 0.10, 0.07); },
       };
 
@@ -328,79 +343,76 @@
         shiftOrderEarnings: 0,
         shiftStorageBonus: 0,
         shiftShelvedCount: 0,
+        shiftDockFees: 0,
         shiftPenalty: 0,
         shiftUnshelvedCount: 0,
         shiftOrdersCompleted: 0,
         shiftOrdersMissed: 0,
         totalOrdersCompleted: 0,
 
-        rackLevel: 1,          // 1: 2 slots, 2: 4 slots, 3: 6 slots (Tier 3 forklift!), 4: 9 slots (3x3)
+        rackLevel: 1,          // 1: 2 bays, 2: 4 bays, 3: 6 bays (Tier 3 tall!), 4: 9 bays (3x3)
         ownsForklift: false,
-        jackLevel: 1,          // Suspension stability upgrade
+        jackLevel: 1,
         speedLevel: 1,
         strengthLevel: 1,
 
-        haulPace: 'fast',      // 'slow' (Careful) or 'fast' (Fast — risks toppling unbalanced stacks!)
+        haulPace: 'fast',
 
         nextBoxSeq: 1,
+        nextPalletSeq: 1,
         nextOrderId: 1,
         orderSpawnCooldown: FIRST_ORDER_DELAY,
         autoDeliveryTimer: AUTO_DELIVERY_INTERVAL,
-        timeSinceLastDelivery: 0,
         manualDeliveryCooldown: 0,
+        waitingDeliveries: 0,
+        dockWaitTick: 0,
         outboundFlash: 0,
         clockPulse: 0,
-        statusMessage: 'Stack & balance boxes on the pallet! Move empty pallets by hand, or use the Pallet Jack when loaded.',
+        statusMessage: 'Haul incoming pallets out of Inbound & into Rack bays before the next truck arrives!',
 
         player: {
-          x: 284,
+          x: 248,
           y: FLOOR_Y - 40,
           vx: 0,
           facing: 1,
-          targetX: 284,
+          targetX: 248,
           hasTarget: false,
           baseSpeed: 260,
           maxCarryWeight: 24,
           interactRange: 130,
           heldBox: null,
-          carryingPallet: false,
+          carriedPallet: null,   // Empty pallet carried by hand
           usingJack: false,
           drivingForklift: false,
-          jackAttachSide: 1,
+          jackAttachSide: -1,
           walkPhase: 0,
         },
 
-        // Movable Wooden Pallet (NO box limit!)
-        pallet: {
-          x: 162,
-          y: FLOOR_Y - PALLET_H * 0.5,
-          vx: 0,
-          ax: 0,
-          liftY: 0,            // 0 on floor, +7 when jacked up by Pallet Jack
-          onJack: false,
-          balanceOffset: 0,    // -1..+1 normalized CoM for visual balance meter
-          maxTilt: 0,          // highest tilt among boxes on pallet
-        },
+        // Multiple physical pallets!
+        pallets: [],
 
-        // Movable Pallet Jack (can move by hand; slides under loaded pallet to haul it!)
         palletJack: {
-          x: 374,
+          x: 318,
           y: FLOOR_Y - 12,
           vx: 0,
           ax: 0,
-          facing: -1,          // forks point toward pallet
-          followOffset: 74,
+          facing: -1,
+          followOffset: 68,
           wheelAngle: 0,
+          carriedPallet: null,
           balanceOffset: 0,
           maxTilt: 0,
         },
 
         forklift: {
-          x: 468,
+          x: 374,
           y: FLOOR_Y - 24,
+          vx: 0,
+          ax: 0,
           facing: 1,
           maxWeight: 100,
           carriedBox: null,
+          carriedPallet: null,
           forkHeight: 0,
           forkTargetHeight: 0,
           forkHoldTimer: 0,
@@ -408,7 +420,8 @@
         },
 
         boxes: [],
-        shelfBoxes: new Array(9).fill(null),
+        // Each rack slot holds null, { type: 'BOX', box }, or { type: 'PALLET', pallet }
+        shelfSlots: new Array(9).fill(null),
         outboundBoxes: [null, null, null, null],
 
         orders: [],
@@ -417,7 +430,6 @@
         walkMarker: { visible: false, x: 0 },
         floaters: [],
 
-        // Responsive side-scrolling camera
         camX: 0,
         camTargetX: 0,
         camManualOverride: false,
@@ -435,13 +447,14 @@
       const elShift = document.getElementById('hud-shift');
       const elTime = document.getElementById('hud-time');
       const elCash = document.getElementById('hud-cash');
-      const elOrdersCount = document.getElementById('hud-orders-count');
+      const elWaiting = document.getElementById('hud-waiting');
       const elUnshelved = document.getElementById('hud-unshelved');
       const elStats = document.getElementById('hud-stats');
       const elStatus = document.getElementById('hud-status');
 
       const btnPace = document.getElementById('btn-pace');
       const btnDelivery = document.getElementById('btn-delivery');
+      const btnRecycle = document.getElementById('btn-recycle');
       const btnDrop = document.getElementById('btn-drop');
       const btnSound = document.getElementById('btn-sound');
       const btnNavOrders = document.getElementById('nav-orders');
@@ -450,6 +463,7 @@
       const shopTitle = document.getElementById('shop-title');
       const bdOrders = document.getElementById('bd-orders');
       const bdStorage = document.getElementById('bd-storage');
+      const bdDock = document.getElementById('bd-dock');
       const bdPenalty = document.getElementById('bd-penalty');
       const shopCash = document.getElementById('shop-cash');
 
@@ -475,7 +489,7 @@
 
       const btnNextShift = document.getElementById('btn-next-shift');
 
-      // ─── Rack Slot Geometry Helpers ────────────────────────────────────────
+      // ─── Rack Slot Helpers ─────────────────────────────────────────────────
       function getUnlockedRackSlotCount() {
         if (state.rackLevel === 1) return 2;
         if (state.rackLevel === 2) return 4;
@@ -491,47 +505,75 @@
         return Math.min(3, state.rackLevel);
       }
 
-      function getRackSlotPosition(slotIdx) {
+      function getRackSlotBounds(slotIdx) {
         const meta = RACK_SLOTS[slotIdx];
         const cols = getRackColumnCount();
-        const colSpacing = 78;
+        const colSpacing = 124;
         const xOffset = cols === 2
           ? (meta.col === 0 ? -colSpacing * 0.5 : colSpacing * 0.5)
           : (meta.col - 1) * colSpacing;
+        const deckY = RACK_TIER_DECK_YS[meta.tier - 1];
+        const clearH = RACK_TIER_CLEAR_H[meta.tier - 1];
         return {
-          x: SHELF_X + xOffset,
-          y: RACK_TIER_SLOT_YS[meta.tier - 1],
+          cx: SHELF_X + xOffset,
+          deckY,
+          clearH,
+          clearW: SLOT_W,
+          topY: deckY - clearH,
           tier: meta.tier,
-          requiresForklift: meta.requiresForklift,
+          requiresForkliftForBox: meta.requiresForkliftForBox,
+          requiresForkliftForPallet: meta.requiresForkliftForPallet,
         };
       }
 
-      function repositionShelvedBoxes() {
+      function repositionRackContents() {
         const count = getUnlockedRackSlotCount();
         for (let i = 0; i < count; i++) {
-          const b = state.shelfBoxes[i];
-          if (b) {
-            const pos = getRackSlotPosition(i);
-            b.x = pos.x;
-            b.y = RACK_TIER_DECK_YS[pos.tier - 1] - b.h * 0.5;
+          const occ = state.shelfSlots[i];
+          if (!occ) continue;
+          const b = getRackSlotBounds(i);
+          if (occ.type === 'BOX') {
+            occ.box.x = b.cx;
+            occ.box.y = b.deckY - occ.box.h * 0.5;
+          } else if (occ.type === 'PALLET') {
+            occ.pallet.x = b.cx;
+            occ.pallet.y = b.deckY - PALLET_H * 0.5;
+            syncPalletBoxesWorldPos(occ.pallet);
           }
         }
       }
 
+      function countOccupiedRackBays() {
+        return state.shelfSlots.filter(Boolean).length;
+      }
+
+      function isBoxSafelyShelved(box) {
+        if (box.location === 'SHELF') return true;
+        if (box.location === 'PALLET') {
+          const pl = getPalletById(box.palletId);
+          return Boolean(pl && pl.location === 'SHELF');
+        }
+        return false;
+      }
+
       function countShelvedBoxes() {
-        return state.shelfBoxes.filter(Boolean).length;
+        return state.boxes.filter(b => !b.shipping && isBoxSafelyShelved(b)).length;
       }
 
       function countUnshelvedBoxes() {
-        return state.boxes.filter(b => b.location !== 'SHELF' && !b.shipping).length;
+        return state.boxes.filter(b => !b.shipping && !isBoxSafelyShelved(b)).length;
       }
 
-      // ─── General Helpers ───────────────────────────────────────────────────
+      function getStockedShelfSkus() {
+        return state.boxes.filter(b => !b.shipping && isBoxSafelyShelved(b)).map(b => b.sku);
+      }
+
+      // ─── General & Pallet Helpers ──────────────────────────────────────────
       const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
       const randInt = (lo, hi) => Math.floor(Math.random() * (hi - lo + 1)) + lo;
 
       function addFloater(x, y, text, color = '#4ade80') {
-        state.floaters.push({ x, y, text, color, life: 1.3, maxLife: 1.3 });
+        state.floaters.push({ x, y, text, color, life: 1.35, maxLife: 1.35 });
       }
 
       function setStatus(msg) {
@@ -539,32 +581,73 @@
         elStatus.textContent = msg;
       }
 
-      function getBoxesOnPallet() {
-        return state.boxes.filter(b => b.location === 'PALLET');
+      function getPalletById(id) {
+        return state.pallets.find(p => p.id === id) || null;
       }
 
-      function getBoxesOnJack() {
+      function getBoxesOnPallet(pallet) {
+        if (!pallet) return [];
+        return state.boxes.filter(b => b.location === 'PALLET' && b.palletId === pallet.id);
+      }
+
+      function getBoxesOnJackDirect() {
         return state.boxes.filter(b => b.location === 'JACK');
       }
 
-      function getPalletTotalWeight() {
-        return getBoxesOnPallet().reduce((sum, b) => sum + b.weight, 0);
+      function getPalletTotalWeight(pallet) {
+        return getBoxesOnPallet(pallet).reduce((sum, b) => sum + b.weight, 0);
       }
 
-      function getJackDirectWeight() {
-        return getBoxesOnJack().reduce((sum, b) => sum + b.weight, 0);
-      }
-
-      function getPalletDeckY() {
-        return FLOOR_Y - PALLET_H - state.pallet.liftY;
+      function getPalletDeckY(pallet) {
+        return pallet.y - PALLET_H * 0.5;
       }
 
       function getJackDeckY() {
         return FLOOR_Y - 14;
       }
 
+      // Measures total vertical stack height (including pallet thickness) & max half-width of boxes on pallet
+      function getPalletEnvelope(pallet) {
+        const list = getBoxesOnPallet(pallet);
+        let maxTop = 0;
+        let maxHalfW = PALLET_W * 0.5;
+        for (const b of list) {
+          maxTop = Math.max(maxTop, b.stackY + b.h * 0.5);
+          maxHalfW = Math.max(maxHalfW, Math.abs(b.relX) + b.w * 0.5);
+        }
+        return {
+          totalHeight: Math.round(PALLET_H + maxTop),
+          totalWidth: Math.round(maxHalfW * 2),
+          boxCount: list.length,
+        };
+      }
+
+      function checkPalletFitsSlot(pallet, slotIdx) {
+        const bounds = getRackSlotBounds(slotIdx);
+        const env = getPalletEnvelope(pallet);
+        if (env.totalHeight > bounds.clearH) {
+          return {
+            ok: false,
+            reason: `Stack too tall for Tier ${bounds.tier} (${env.totalHeight}px > ${bounds.clearH}px max)! Remove/rearrange a top box${bounds.tier < 3 ? ' or use tall Tier 3 (116px).' : '.'}`,
+          };
+        }
+        if (env.totalWidth > bounds.clearW + 8) {
+          return {
+            ok: false,
+            reason: `Boxes overhang too wide for this bay (${env.totalWidth}px > ${bounds.clearW}px)! Center them on the pallet.`,
+          };
+        }
+        return { ok: true, reason: '' };
+      }
+
       function getActiveCarriedBox() {
         return state.player.drivingForklift ? state.forklift.carriedBox : state.player.heldBox;
+      }
+
+      function getActiveCarriedPallet() {
+        if (state.player.drivingForklift) return state.forklift.carriedPallet;
+        if (state.player.usingJack) return state.palletJack.carriedPallet;
+        return state.player.carriedPallet;
       }
 
       function getStabilizerFactor() {
@@ -574,17 +657,17 @@
       function getCurrentMaxSpeed() {
         const p = state.player;
         if (p.drivingForklift) {
-          return Math.max(300, p.baseSpeed * 1.18);
+          const paceMult = state.haulPace === 'slow' ? 0.55 : 1.0;
+          return Math.max(290, p.baseSpeed * 1.15) * paceMult;
         }
         if (p.usingJack) {
-          const loadWeight = getJackDirectWeight() + (state.pallet.onJack ? getPalletTotalWeight() : 0);
-          const weightFactor = clamp(1.0 - (loadWeight / 260) * 0.25, 0.72, 1.0);
+          const loadW = getBoxesOnJackDirect().reduce((s, b) => s + b.weight, 0) +
+                        (state.palletJack.carriedPallet ? getPalletTotalWeight(state.palletJack.carriedPallet) : 0);
+          const weightFactor = clamp(1.0 - (loadW / 260) * 0.24, 0.72, 1.0);
           const paceMult = state.haulPace === 'slow' ? 0.48 : 1.05;
           return p.baseSpeed * paceMult * weightFactor;
         }
-        if (p.carryingPallet) {
-          return p.baseSpeed * 0.88;
-        }
+        if (p.carriedPallet) return p.baseSpeed * 0.88;
         if (p.heldBox && p.maxCarryWeight > 0) {
           const ratio = clamp(p.heldBox.weight / p.maxCarryWeight, 0, 1);
           return p.baseSpeed * clamp(1.0 - ratio * 0.22, 0.72, 1.0);
@@ -594,46 +677,157 @@
 
       function getEffectiveMinX() {
         const p = state.player;
-        if (p.drivingForklift) return 96;
-        if (p.usingJack && p.jackAttachSide < 0) return Math.max(54, 92 + state.palletJack.followOffset);
-        return 48;
+        if (p.drivingForklift) return 86;
+        if (p.usingJack && p.jackAttachSide < 0) return Math.max(54, 76 + state.palletJack.followOffset);
+        return 44;
       }
 
       function getEffectiveMaxX() {
         const p = state.player;
-        if (p.drivingForklift) return WORLD_W - 96;
-        if (p.usingJack && p.jackAttachSide > 0) return Math.min(WORLD_W - 54, WORLD_W - 92 - state.palletJack.followOffset);
-        return WORLD_W - 48;
+        if (p.drivingForklift) return WORLD_W - 86;
+        if (p.usingJack && p.jackAttachSide > 0) return Math.min(WORLD_W - 54, WORLD_W - 76 - state.palletJack.followOffset);
+        return WORLD_W - 44;
       }
 
       function applyUpgrades() {
         state.player.baseSpeed = 260 + (state.speedLevel - 1) * 40;
         state.player.maxCarryWeight = 24 + (state.strengthLevel - 1) * 8;
-        repositionShelvedBoxes();
+        repositionRackContents();
       }
 
-      function syncForkliftBox() {
+      function syncForkliftLoad() {
         const f = state.forklift;
+        const forkTop = f.y + 12 - f.forkHeight;
         if (f.carriedBox) {
-          const forkTop = f.y + 12 - f.forkHeight;
           f.carriedBox.x = f.x + f.facing * 52;
           f.carriedBox.y = forkTop - f.carriedBox.h * 0.5;
         }
+        if (f.carriedPallet) {
+          f.carriedPallet.x = f.x + f.facing * 56;
+          f.carriedPallet.y = forkTop - PALLET_H * 0.5;
+          f.carriedPallet.vx = f.vx;
+          f.carriedPallet.ax = f.ax * 0.75; // Forklift rides slightly smoother
+        }
+      }
+
+      function syncPalletBoxesWorldPos(pallet) {
+        const deckY = getPalletDeckY(pallet);
+        for (const b of getBoxesOnPallet(pallet)) {
+          const supTilt = b.supportBox ? b.supportBox.tilt : 0;
+          b.renderTilt = clamp(b.tilt + supTilt * 0.45, -0.5, 0.5);
+          b.x = pallet.x + b.relX + Math.sin(b.renderTilt) * (b.h * 0.22);
+          b.y = deckY - b.stackY;
+        }
+      }
+
+      // ─── Inbound Dock Occupancy & Waiting Deliveries ───────────────────────
+      function isInboundDockBlocked() {
+        for (const pl of state.pallets) {
+          if (pl.location === 'SHELF' || pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
+          // Any pallet resting on the floor (or jack) inside the Inbound landing zone blocks the dock
+          if (pl.x - PALLET_W * 0.5 < INBOUND_ZONE.x + INBOUND_ZONE.w - 8 &&
+              pl.x + PALLET_W * 0.5 > INBOUND_ZONE.x) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function spawnInboundPalletShipment(boxCount) {
+        const pallet = {
+          id: state.nextPalletSeq++,
+          x: INBOUND_PALLET_X,
+          y: FLOOR_Y - PALLET_H * 0.5,
+          vx: 0,
+          ax: 0,
+          liftY: 0,
+          location: 'FLOOR',
+          shelfSlotIndex: -1,
+          balanceOffset: 0,
+          maxTilt: 0,
+        };
+        state.pallets.push(pallet);
+
+        const missing = getMissingOrderSkus();
+        for (let i = 0; i < boxCount; i++) {
+          const sku = missing.length > 0 ? missing.shift() : SKU_LIST[randInt(0, SKU_LIST.length - 1)];
+          const info = SKUS[sku];
+          const maxLift = state.ownsForklift ? Math.max(state.player.maxCarryWeight, 36) : state.player.maxCarryWeight;
+          const isHeavy = (state.strengthLevel >= 2 || state.ownsForklift) && Math.random() < 0.25;
+          let weight;
+          if (isHeavy) {
+            weight = randInt(Math.min(23, maxLift), maxLift);
+          } else {
+            const hi = Math.max(info.minW, Math.min(info.maxW, state.player.maxCarryWeight));
+            weight = randInt(info.minW, hi);
+          }
+          const dims = getBoxDimensions(weight);
+
+          // Place neatly balanced left/right on the new pallet so it fits right out of the truck!
+          const existing = getBoxesOnPallet(pallet);
+          const leftH  = existing.filter(b => b.relX < 0).reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
+          const rightH = existing.filter(b => b.relX >= 0).reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
+          const targetRelX = (leftH <= rightH ? -27 : 27) + randInt(-3, 3);
+          const landing = computeStackLandingOnPallet(pallet, targetRelX, dims.w, dims.h);
+
+          const box = {
+            id: `B${state.nextBoxSeq++}`,
+            sku,
+            weight,
+            w: dims.w,
+            h: dims.h,
+            isHeavyBonus: isHeavy,
+            shipping: false,
+            location: 'PALLET',
+            palletId: pallet.id,
+            shelfSlotIndex: -1,
+            relX: landing.relX,
+            stackY: landing.stackY,
+            supportBox: landing.supportBox,
+            tilt: 0,
+            tiltVel: 0,
+            renderTilt: 0,
+            vx: 0,
+            vy: 0,
+            angle: 0,
+            angVel: 0,
+            bounced: false,
+            x: pallet.x + landing.relX,
+            y: getPalletDeckY(pallet) - landing.stackY,
+            shakeTimer: 0,
+          };
+          state.boxes.push(box);
+        }
+        syncPalletBoxesWorldPos(pallet);
+        return pallet;
+      }
+
+      function triggerIncomingTruck(isManual = false) {
+        if (!isInboundDockBlocked()) {
+          const count = randInt(2, 3);
+          spawnInboundPalletShipment(count);
+          sfx.truck();
+          addFloater(INBOUND_PALLET_X, FLOOR_Y - 96, `NEW PALLET (${count} boxes)`, '#60a5fa');
+          setStatus(`Inbound pallet arrived (${count} boxes)! Haul it out with the Pallet Jack to clear Inbound.`);
+          return true;
+        }
+        // Inbound dock is occupied! Queue up a waiting delivery (incurs wait fees!)
+        state.waitingDeliveries += 1;
+        sfx.truck();
+        addFloater(INBOUND_PALLET_X, FLOOR_Y - 125, `DELIVERY WAITING (${state.waitingDeliveries})!`, '#ef4444');
+        setStatus(`Delivery waiting! Move the pallet out of Inbound ASAP (-$${DOCK_WAIT_FEE_PER_TRUCK * state.waitingDeliveries} every ${DOCK_WAIT_TICK_SECONDS}s).`);
+        return false;
       }
 
       // ─── 2D Stack Support, Placement & Toppling Physics ────────────────────
-      // Finds where a new box lands vertically at `relX` on carrier ('PALLET' or 'JACK')
-      function computeStackLanding(carrierType, relX, boxW, boxH) {
-        const halfCarrier = carrierType === 'PALLET' ? PALLET_W * 0.5 : JACK_FORK_W * 0.5;
-        const clampedRelX = clamp(relX, -halfCarrier + 14, halfCarrier - 14);
-        const carrierBoxes = carrierType === 'PALLET' ? getBoxesOnPallet() : getBoxesOnJack();
-
-        let topY = 0; // height above deck (0 = resting directly on deck)
+      function computeStackLandingOnPallet(pallet, relX, boxW, boxH) {
+        const halfDeck = PALLET_W * 0.5;
+        const clampedRelX = clamp(relX, -halfDeck + 12, halfDeck - 12);
+        const list = getBoxesOnPallet(pallet);
+        let topY = 0;
         let supportBox = null;
-
-        for (const other of carrierBoxes) {
-          const horizOverlap = Math.abs(other.relX - clampedRelX) < (boxW * 0.5 + other.w * 0.5 - 4);
-          if (horizOverlap) {
+        for (const other of list) {
+          if (Math.abs(other.relX - clampedRelX) < (boxW * 0.5 + other.w * 0.5 - 3)) {
             const otherTop = other.stackY + other.h * 0.5;
             if (otherTop > topY) {
               topY = otherTop;
@@ -641,34 +835,56 @@
             }
           }
         }
-        return {
-          relX: clampedRelX,
-          stackY: topY + boxH * 0.5,
-          supportBox,
-        };
+        return { relX: clampedRelX, stackY: topY + boxH * 0.5, supportBox };
+      }
+
+      function computeStackLandingOnJack(relX, boxW, boxH) {
+        const halfDeck = JACK_FORK_W * 0.5;
+        const clampedRelX = clamp(relX, -halfDeck + 12, halfDeck - 12);
+        const list = getBoxesOnJackDirect();
+        let topY = 0;
+        let supportBox = null;
+        for (const other of list) {
+          if (Math.abs(other.relX - clampedRelX) < (boxW * 0.5 + other.w * 0.5 - 3)) {
+            const otherTop = other.stackY + other.h * 0.5;
+            if (otherTop > topY) {
+              topY = otherTop;
+              supportBox = other;
+            }
+          }
+        }
+        return { relX: clampedRelX, stackY: topY + boxH * 0.5, supportBox };
       }
 
       function hasBoxAboveOnStack(box) {
-        if (box.location !== 'PALLET' && box.location !== 'JACK') return false;
-        return state.boxes.some(other =>
-          other !== box &&
-          other.location === box.location &&
-          Math.abs(other.relX - box.relX) < (box.w + other.w) * 0.45 &&
-          other.stackY > box.stackY + 2
-        );
+        if (box.location === 'PALLET') {
+          return state.boxes.some(other =>
+            other !== box &&
+            other.location === 'PALLET' &&
+            other.palletId === box.palletId &&
+            Math.abs(other.relX - box.relX) < (box.w + other.w) * 0.45 &&
+            other.stackY > box.stackY + 2
+          );
+        }
+        if (box.location === 'JACK') {
+          return state.boxes.some(other =>
+            other !== box &&
+            other.location === 'JACK' &&
+            Math.abs(other.relX - box.relX) < (box.w + other.w) * 0.45 &&
+            other.stackY > box.stackY + 2
+          );
+        }
+        return false;
       }
 
-      // Re-evaluates direct support links and settles any box whose support was removed
-      function refreshCarrierSupports(carrierType) {
-        const list = (carrierType === 'PALLET' ? getBoxesOnPallet() : getBoxesOnJack())
-          .sort((a, b) => a.stackY - b.stackY);
-
-        for (const b of list) {
+      function refreshStackSupports(list) {
+        const sorted = [...list].sort((a, b) => a.stackY - b.stackY);
+        for (const b of sorted) {
           let bestTop = 0;
           let bestSup = null;
-          for (const other of list) {
+          for (const other of sorted) {
             if (other === b || other.stackY >= b.stackY) continue;
-            if (Math.abs(other.relX - b.relX) < (b.w * 0.5 + other.w * 0.5 - 4)) {
+            if (Math.abs(other.relX - b.relX) < (b.w * 0.5 + other.w * 0.5 - 3)) {
               const ot = other.stackY + other.h * 0.5;
               if (ot > bestTop) {
                 bestTop = ot;
@@ -681,21 +897,28 @@
         }
       }
 
-      // Real center-of-mass + inertial torque + topple physics for a carrier ('PALLET' or 'JACK')
-      function updateCarrierPhysics(carrierType, dt) {
-        const carrier = carrierType === 'PALLET' ? state.pallet : state.palletJack;
-        const deckY = carrierType === 'PALLET' ? getPalletDeckY() : getJackDeckY();
-        const halfDeck = carrierType === 'PALLET' ? PALLET_W * 0.5 : JACK_FORK_W * 0.5;
-        const list = (carrierType === 'PALLET' ? getBoxesOnPallet() : getBoxesOnJack())
-          .sort((a, b) => a.stackY - b.stackY);
-
+      function updateStackPhysics(carrier, listRaw, deckY, halfDeck, isShelved, dt) {
+        const list = [...listRaw].sort((a, b) => a.stackY - b.stackY);
         if (list.length === 0) {
           carrier.balanceOffset = 0;
           carrier.maxTilt = 0;
           return;
         }
 
-        // Map children supported by each box (for cumulative Center of Mass)
+        // Shelved pallets rest steadily inside steel rack bays
+        if (isShelved) {
+          carrier.balanceOffset = 0;
+          carrier.maxTilt = 0;
+          for (const b of list) {
+            b.tilt *= 0.85;
+            b.tiltVel = 0;
+            b.renderTilt = b.tilt;
+            b.x = carrier.x + b.relX;
+            b.y = deckY - b.stackY;
+          }
+          return;
+        }
+
         const childrenMap = new Map();
         for (const b of list) childrenMap.set(b, []);
         for (const b of list) {
@@ -704,7 +927,6 @@
           }
         }
 
-        // Compute recursive subtree Mass, CoM X, and CoM Height above box bottom
         const stats = new Map();
         function computeSubtree(b) {
           if (stats.has(b)) return stats.get(b);
@@ -717,28 +939,22 @@
             sumMX += cs.mass * cs.comX;
             sumMY += cs.mass * cs.comY;
           }
-          const res = {
-            mass: totalM,
-            comX: sumMX / totalM,
-            comY: sumMY / totalM,
-          };
+          const res = { mass: totalM, comX: sumMX / totalM, comY: sumMY / totalM };
           stats.set(b, res);
           return res;
         }
         for (const b of list) computeSubtree(b);
 
-        // Overall carrier CoM for live balance meter
         let allMass = 0, allMX = 0;
         for (const b of list) {
           allMass += b.weight;
           allMX += b.weight * b.relX;
         }
-        carrier.balanceOffset = clamp((allMX / Math.max(allMass, 1)) / (halfDeck * 0.75), -1, 1);
+        carrier.balanceOffset = clamp((allMX / Math.max(allMass, 1)) / (halfDeck * 0.78), -1, 1);
 
         const stab = getStabilizerFactor();
         const accel = carrier.ax || 0;
         const speed = Math.abs(carrier.vx || 0);
-        // High-speed floor bump vibration for tall stacks
         const bumpJitter = speed > 165
           ? Math.sin(state.clockPulse * 24) * Math.pow((speed - 165) / 140, 1.4) * 0.22
           : 0;
@@ -750,44 +966,34 @@
           if (toFall.has(b)) continue;
           const st = stats.get(b);
           const sup = b.supportBox;
-
-          // Support base edges in carrier-local X
-          const supLeft  = sup ? (sup.relX - sup.w * 0.5) : -halfDeck;
-          const supRight = sup ? (sup.relX + sup.w * 0.5) :  halfDeck;
+          const supLeft   = sup ? (sup.relX - sup.w * 0.5) : -halfDeck;
+          const supRight  = sup ? (sup.relX + sup.w * 0.5) :  halfDeck;
           const supCenter = (supLeft + supRight) * 0.5;
-          const halfBase  = Math.max((supRight - supLeft) * 0.5, 12);
+          const halfBase  = Math.max((supRight - supLeft) * 0.5, 11);
 
           const offset = st.comX - supCenter;
-          const overhangRatio = offset / halfBase; // > 1.0 means CoM is physically past support edge!
-
-          // Moment arm height of subtree CoM above this box's base
+          const overhangRatio = offset / halfBase;
           const baseY = b.stackY - b.h * 0.5;
           const comHeight = Math.max(12, st.comY - baseY);
 
-          // Inertial torque from acceleration/braking + floor speed bumps
           const massLeverage = 0.75 + (st.mass / 55);
-          const heightLeverage = comHeight / 42;
+          const heightLeverage = comHeight / 40;
           const inertialPush = ((-accel / 780) + bumpJitter) * heightLeverage * massLeverage / stab;
 
-          // Static gravity tilt + inertial tilt
-          let targetTilt;
-          if (Math.abs(overhangRatio) > 0.86) {
-            // Unbalanced! Gravity aggressively tips it over its pivot edge
+          if (Math.abs(overhangRatio) > 0.88) {
             const dir = Math.sign(offset || 1);
             b.tiltVel += dir * (3.6 + Math.abs(overhangRatio) * 3.0) * dt;
             b.tilt += b.tiltVel * dt;
           } else {
-            targetTilt = overhangRatio * 0.23 + inertialPush * 0.34;
+            const targetTilt = overhangRatio * 0.22 + inertialPush * 0.34;
             b.tiltVel += (targetTilt - b.tilt) * 26 * dt - b.tiltVel * 5.8 * dt;
             b.tilt += b.tiltVel * dt;
           }
 
           maxTiltSeen = Math.max(maxTiltSeen, Math.abs(b.tilt));
-
-          // Tipping threshold: falls off if lean exceeds ~20 deg or CoM past edge!
           const tipLimit = 0.35 * (0.92 + (stab - 1) * 0.25);
-          if (Math.abs(b.tilt) > tipLimit || Math.abs(overhangRatio) > 0.96) {
-            // Detach this box AND everything stacked on top of it!
+
+          if (Math.abs(b.tilt) > tipLimit || Math.abs(overhangRatio) > 0.98) {
             const queue = [b];
             while (queue.length > 0) {
               const cur = queue.shift();
@@ -800,11 +1006,10 @@
 
         carrier.maxTilt = maxTiltSeen;
 
-        // Launch any toppled boxes into 2D falling/bouncing physics!
         if (toFall.size > 0) {
           sfx.tumble();
           let firstX = carrier.x;
-          let firstY = deckY - 60;
+          let firstY = deckY - 50;
           let idx = 0;
           for (const b of toFall) {
             const fallDir = Math.sign(b.tilt || b.relX || (accel < 0 ? 1 : -1) || 1);
@@ -812,35 +1017,34 @@
             b.y = deckY - b.stackY;
             if (idx === 0) { firstX = b.x; firstY = b.y - 24; }
             b.location = 'FALLING';
+            b.palletId = -1;
             b.supportBox = null;
-            b.vx = (carrier.vx || 0) * 0.55 + fallDir * (80 + Math.random() * 65);
-            b.vy = -85 - Math.random() * 55;
+            b.vx = (carrier.vx || 0) * 0.55 + fallDir * (80 + Math.random() * 60);
+            b.vy = -85 - Math.random() * 50;
             b.angle = b.tilt;
-            b.angVel = fallDir * (3.2 + Math.random() * 2.6);
+            b.angVel = fallDir * (3.2 + Math.random() * 2.5);
             b.bounced = false;
             b.tilt = 0;
             b.tiltVel = 0;
             idx++;
           }
-          refreshCarrierSupports(carrierType);
+          const remaining = list.filter(b => !toFall.has(b));
+          refreshStackSupports(remaining);
           addFloater(firstX, firstY, toFall.size > 1 ? `SPILL! (${toFall.size} BOXES!)` : 'TIPPED OVER!', '#f87171');
-          setStatus(speed > 170
-            ? 'Too fast! Stack tipped off — switch to Careful pace or put heavy boxes low & centered!'
-            : 'Unbalanced stack tipped off! Put big heavy boxes on the bottom and center your stack.');
+          setStatus(speed > 165
+            ? 'Too fast! Stack tipped off — use Careful pace or put heavy boxes low & centered!'
+            : 'Unbalanced stack tipped off! Put heavy boxes low & centered.');
         }
 
-        // Sync world coordinates of all remaining boxes on carrier
-        const remaining = carrierType === 'PALLET' ? getBoxesOnPallet() : getBoxesOnJack();
-        for (const b of remaining) {
-          // Propagate subtle visual lean shift from support box below
+        for (const b of list) {
+          if (toFall.has(b)) continue;
           const supTilt = b.supportBox ? b.supportBox.tilt : 0;
           b.renderTilt = clamp(b.tilt + supTilt * 0.45, -0.5, 0.5);
-          b.x = carrier.x + b.relX + Math.sin(b.renderTilt) * (b.h * 0.25);
+          b.x = carrier.x + b.relX + Math.sin(b.renderTilt) * (b.h * 0.22);
           b.y = deckY - b.stackY;
         }
       }
 
-      // 2D Projectile & Floor Bounce Physics for falling boxes
       function updateFallingBoxes(dt) {
         for (const b of state.boxes) {
           if (b.location !== 'FALLING') continue;
@@ -849,9 +1053,8 @@
           b.y += b.vy * dt;
           b.angle += b.angVel * dt;
 
-          // Keep inside warehouse walls
-          const minX = 36 + b.w * 0.5;
-          const maxX = WORLD_W - 36 - b.w * 0.5;
+          const minX = 32 + b.w * 0.5;
+          const maxX = WORLD_W - 32 - b.w * 0.5;
           if (b.x < minX) { b.x = minX; b.vx = Math.abs(b.vx) * 0.4; }
           if (b.x > maxX) { b.x = maxX; b.vx = -Math.abs(b.vx) * 0.4; }
 
@@ -878,10 +1081,6 @@
       }
 
       // ─── Invoice Orders & Outbound Check-Off Logic ─────────────────────────
-      function getStockedShelfSkus() {
-        return state.shelfBoxes.filter(Boolean).map(b => b.sku);
-      }
-
       function getActiveOrder() {
         if (state.activeOrderId === null) return null;
         return state.orders.find(o => o.id === state.activeOrderId) || null;
@@ -906,7 +1105,7 @@
         const items = [];
         for (let i = 0; i < itemCount; i++) {
           let sku;
-          if (shelfPool.length > 0 && Math.random() < 0.75) {
+          if (shelfPool.length > 0 && Math.random() < 0.78) {
             sku = shelfPool.splice(randInt(0, shelfPool.length - 1), 1)[0];
           } else if (warehousePool.length > 0 && Math.random() < 0.65) {
             sku = warehousePool.splice(randInt(0, warehousePool.length - 1), 1)[0];
@@ -1020,10 +1219,10 @@
         if (idx !== -1) state.orders.splice(idx, 1);
         if (state.activeOrderId === order.id) state.activeOrderId = null;
 
-        addFloater(1110, FLOOR_Y - 110, `PAID +$${totalEarn}!`, '#4ade80');
+        addFloater(1120, FLOOR_Y - 110, `PAID +$${totalEarn}!`, '#4ade80');
         const extras = (speedBonus > 0 ? ` +$${speedBonus} ASAP!` : '') +
                        (heavyBonus > 0 ? ` +$${heavyBonus} heavy★!` : '');
-        setStatus(`Order #${order.id} paid +$${order.payout}${extras}! Stock up your racks while awaiting the next order.`);
+        setStatus(`Order #${order.id} paid +$${order.payout}${extras}! Keep racking pallets to maximize storage.`);
         state.orderSpawnCooldown = Math.max(state.orderSpawnCooldown, randInt(24, 34));
         refreshHUD();
       }
@@ -1045,7 +1244,6 @@
         return counts;
       }
 
-      // ─── Inbound Spawning (Unlimited Pallet Stacking!) ─────────────────────
       function getMissingOrderSkus() {
         const needed = getNeededSkuCounts();
         const avail = {};
@@ -1057,90 +1255,10 @@
           const diff = count - (avail[sku] || 0);
           for (let i = 0; i < diff; i++) missing.push(sku);
         }
-        for (let i = missing.length - 1; i > 0; i--) {
-          const j = randInt(0, i);
-          [missing[i], missing[j]] = [missing[j], missing[i]];
-        }
         return missing;
       }
 
-      function spawnInboundDelivery(maxCount) {
-        const missing = getMissingOrderSkus();
-        // Check if pallet is parked inside Inbound Dock (and not being carried in hands)
-        const palletInInbound = !state.player.carryingPallet &&
-          state.pallet.x >= INBOUND_ZONE.x &&
-          state.pallet.x <= INBOUND_ZONE.x + INBOUND_ZONE.w + 30;
-
-        let spawned = 0;
-        for (let i = 0; i < maxCount; i++) {
-          const sku = missing.length > 0 ? missing.shift() : SKU_LIST[randInt(0, SKU_LIST.length - 1)];
-          const info = SKUS[sku];
-          const maxLift = state.ownsForklift ? Math.max(state.player.maxCarryWeight, 36) : state.player.maxCarryWeight;
-          const isHeavy = (state.strengthLevel >= 2 || state.ownsForklift) && Math.random() < 0.28;
-          let weight;
-          if (isHeavy) {
-            const lo = Math.min(23, maxLift);
-            weight = randInt(lo, maxLift);
-          } else {
-            const hi = Math.max(info.minW, Math.min(info.maxW, state.player.maxCarryWeight));
-            weight = randInt(info.minW, hi);
-          }
-          const dims = getBoxDimensions(weight);
-
-          const box = {
-            id: `B${state.nextBoxSeq++}`,
-            sku,
-            weight,
-            w: dims.w,
-            h: dims.h,
-            isHeavyBonus: isHeavy,
-            shipping: false,
-            location: 'FLOOR',
-            shelfSlotIndex: -1,
-            relX: 0,
-            stackY: 0,
-            supportBox: null,
-            tilt: 0,
-            tiltVel: 0,
-            renderTilt: 0,
-            vx: 0,
-            vy: 0,
-            angle: 0,
-            angVel: 0,
-            bounced: false,
-            x: 150,
-            y: FLOOR_Y - dims.h * 0.5,
-            shakeTimer: 0,
-          };
-
-          if (palletInInbound) {
-            // Stack cleanly onto the Pallet with NO box limit — alternating left/right spots!
-            const palletBoxes = getBoxesOnPallet();
-            const leftH  = palletBoxes.filter(b => b.relX < 0).reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
-            const rightH = palletBoxes.filter(b => b.relX >= 0).reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
-            const targetRelX = (leftH <= rightH ? -38 : 38) + randInt(-6, 6);
-            const landing = computeStackLanding('PALLET', targetRelX, box.w, box.h);
-            box.location = 'PALLET';
-            box.relX = landing.relX;
-            box.stackY = landing.stackY;
-            box.supportBox = landing.supportBox;
-            box.x = state.pallet.x + box.relX;
-            box.y = getPalletDeckY() - box.stackY;
-          } else {
-            // Pallet moved out of Inbound — stage delivery on the Inbound Dock floor!
-            box.location = 'FLOOR';
-            box.x = clamp(96 + ((state.nextBoxSeq * 54) % 150), 66, 252);
-            box.y = FLOOR_Y - box.h * 0.5;
-          }
-
-          state.boxes.push(box);
-          spawned++;
-        }
-        if (spawned > 0) state.timeSinceLastDelivery = 0;
-        return spawned;
-      }
-
-      // ─── Movement & Interaction Queue ──────────────────────────────────────
+      // ─── Movement & Queue ──────────────────────────────────────────────────
       function movePlayerTo(worldX) {
         const p = state.player;
         state.camManualOverride = false;
@@ -1156,7 +1274,7 @@
 
       function queueOrExecute(targetX, action) {
         const p = state.player;
-        const reach = p.drivingForklift ? 145 : p.interactRange;
+        const reach = p.drivingForklift ? 148 : p.interactRange;
         if (Math.abs(p.x - targetX) <= reach) {
           state.pendingAction = null;
           p.hasTarget = false;
@@ -1166,39 +1284,54 @@
           state.pendingAction = action;
           state.walkMarker.visible = false;
           const dir = p.x >= targetX ? 1 : -1;
-          const standOffset = p.drivingForklift ? 92 : 70;
+          const standOffset = p.drivingForklift ? 92 : 68;
           movePlayerTo(targetX + dir * standOffset);
         }
       }
 
-      // ─── Equipment Controls: Empty Pallet, Pallet Jack, Forklift ───────────
-      function tryGrabOrDropEmptyPallet() {
-        const p = state.player;
-        if (p.carryingPallet) {
-          p.carryingPallet = false;
-          state.pallet.x = clamp(p.x + p.facing * 56, 94, WORLD_W - 94);
-          state.pallet.y = FLOOR_Y - PALLET_H * 0.5;
-          state.pallet.vx = 0;
-          state.pallet.ax = 0;
-          sfx.place();
-          setStatus('Set empty pallet down on the floor.');
-          refreshHUD();
-          return;
+      // ─── Equipment & Pallet Manipulation ───────────────────────────────────
+      function detachPalletFromShelf(pallet) {
+        if (pallet.location === 'SHELF' && pallet.shelfSlotIndex >= 0) {
+          state.shelfSlots[pallet.shelfSlotIndex] = null;
+          pallet.shelfSlotIndex = -1;
         }
-        if (p.drivingForklift || p.usingJack || p.heldBox) return;
+      }
 
-        if (getBoxesOnPallet().length > 0) {
+      function tryGrabEmptyPalletByHand(pallet) {
+        const p = state.player;
+        if (p.carriedPallet || p.drivingForklift || p.usingJack || p.heldBox) return;
+        if (getBoxesOnPallet(pallet).length > 0) {
           sfx.blocked();
-          setStatus('Pallet has boxes on it! Slide the Pallet Jack underneath to move a loaded pallet.');
+          setStatus('Pallet has boxes on it! Use the Pallet Jack (or Forklift) to move a loaded pallet.');
           return;
         }
-        if (state.pallet.onJack) {
-          state.pallet.onJack = false;
-          state.pallet.liftY = 0;
+        if (pallet.location === 'SHELF' && pallet.shelfSlotIndex >= 0 && RACK_SLOTS[pallet.shelfSlotIndex].tier === 3) {
+          sfx.blocked();
+          setStatus('Tier 3 is too high on foot! Use the Forklift to reach Tier 3.');
+          return;
         }
-        p.carryingPallet = true;
+        detachPalletFromShelf(pallet);
+        if (state.palletJack.carriedPallet === pallet) state.palletJack.carriedPallet = null;
+        pallet.location = 'CARRIED';
+        pallet.liftY = 0;
+        p.carriedPallet = pallet;
         sfx.pick();
-        setStatus('Carrying empty pallet by hand! Tap floor to move; tap worker or Drop to set it down.');
+        setStatus('Carrying empty pallet by hand! Tap a Rack bay to store it, Drop to set down, or Clear Pallet.');
+        refreshHUD();
+      }
+
+      function dropCarriedEmptyPallet() {
+        const p = state.player;
+        const pl = p.carriedPallet;
+        if (!pl) return;
+        p.carriedPallet = null;
+        pl.location = 'FLOOR';
+        pl.x = clamp(p.x + p.facing * 52, 74, WORLD_W - 74);
+        pl.y = FLOOR_Y - PALLET_H * 0.5;
+        pl.vx = 0;
+        pl.ax = 0;
+        sfx.place();
+        setStatus('Set empty pallet down on the floor.');
         refreshHUD();
       }
 
@@ -1209,14 +1342,9 @@
           setStatus('Hop off the Forklift first before using the Pallet Jack.');
           return;
         }
-        if (p.carryingPallet) {
+        if (p.carriedPallet || p.heldBox) {
           sfx.blocked();
-          setStatus('Set down the empty pallet first before grabbing the Pallet Jack.');
-          return;
-        }
-        if (p.heldBox) {
-          sfx.blocked();
-          setStatus('Place or drop your held box first before grabbing the Pallet Jack.');
+          setStatus('Place or drop what you are holding first before grabbing the Pallet Jack.');
           return;
         }
 
@@ -1226,8 +1354,10 @@
           p.vx = 0;
           state.palletJack.vx = 0;
           state.palletJack.ax = 0;
-          state.pallet.vx = 0;
-          state.pallet.ax = 0;
+          if (state.palletJack.carriedPallet) {
+            state.palletJack.carriedPallet.vx = 0;
+            state.palletJack.carriedPallet.ax = 0;
+          }
           sfx.jack();
           setStatus('Released Pallet Jack handle. You can now pick up boxes manually.');
           refreshHUD();
@@ -1235,52 +1365,70 @@
         }
 
         queueOrExecute(state.palletJack.x, () => {
-          if (p.heldBox || p.usingJack || p.drivingForklift || p.carryingPallet) return;
+          if (p.heldBox || p.usingJack || p.drivingForklift || p.carriedPallet) return;
           p.usingJack = true;
           const dx = state.palletJack.x - p.x;
           p.jackAttachSide = Math.abs(dx) < 8 ? p.facing : (dx >= 0 ? 1 : -1);
           p.facing = p.jackAttachSide;
           state.palletJack.facing = p.jackAttachSide;
           sfx.jack();
-          setStatus(state.pallet.onJack
-            ? 'Hauling loaded pallet! Watch the balance bar — use Careful pace for tall stacks.'
-            : 'Moving Pallet Jack by hand! Tap the Pallet to slide forks under & lift it.');
+          setStatus(state.palletJack.carriedPallet
+            ? 'Hauling pallet on Pallet Jack! Tap an empty Tier 1 Rack bay to store it, or tap pallet to lower.'
+            : 'Moving Pallet Jack by hand! Tap any floor/Tier-1 pallet to slide forks underneath & lift it.');
           refreshHUD();
         });
       }
 
-      function tryEngageOrReleasePalletWithJack() {
+      function tryJackLiftPallet(pallet) {
         const p = state.player;
+        const j = state.palletJack;
         if (!p.usingJack) return;
 
-        if (state.pallet.onJack) {
-          // Lower & release the pallet right here, keeping empty Pallet Jack in hand!
-          state.pallet.onJack = false;
-          state.pallet.liftY = 0;
-          state.pallet.vx = 0;
-          state.pallet.ax = 0;
+        if (j.carriedPallet === pallet) {
+          // Lower & detach pallet onto the floor right here!
+          j.carriedPallet = null;
+          pallet.location = 'FLOOR';
+          pallet.liftY = 0;
+          pallet.y = FLOOR_Y - PALLET_H * 0.5;
+          pallet.vx = 0;
+          pallet.ax = 0;
           sfx.place();
-          setStatus('Lowered pallet onto the floor! You can pull the empty Pallet Jack away.');
+          setStatus('Lowered pallet onto the floor! Pull the empty Pallet Jack away.');
           refreshHUD();
           return;
         }
 
-        // Cannot lift a pallet if boxes are sitting directly on the bare Pallet Jack forks
-        if (getBoxesOnJack().length > 0) {
+        if (j.carriedPallet) {
           sfx.blocked();
-          setStatus('Clear boxes off the Pallet Jack forks before sliding under the pallet.');
+          setStatus('Pallet Jack is already carrying a pallet! Lower or rack it first.');
           return;
         }
 
-        queueOrExecute(state.pallet.x, () => {
-          if (!p.usingJack || state.pallet.onJack || getBoxesOnJack().length > 0) return;
-          state.palletJack.x = state.pallet.x;
-          p.x = clamp(state.pallet.x - p.jackAttachSide * state.palletJack.followOffset, getEffectiveMinX(), getEffectiveMaxX());
-          state.pallet.onJack = true;
-          state.pallet.liftY = 7;
+        if (getBoxesOnJackDirect().length > 0) {
+          sfx.blocked();
+          setStatus('Clear boxes off the bare Pallet Jack forks before lifting a pallet.');
+          return;
+        }
+
+        if (pallet.location === 'SHELF' && pallet.shelfSlotIndex >= 0 && RACK_SLOTS[pallet.shelfSlotIndex].tier > 1) {
+          sfx.blocked();
+          setStatus('Pallet Jack only reaches Tier 1 ground bays! Use the Forklift for Tiers 2 & 3.');
+          return;
+        }
+
+        queueOrExecute(pallet.x, () => {
+          if (!p.usingJack || j.carriedPallet || getBoxesOnJackDirect().length > 0) return;
+          detachPalletFromShelf(pallet);
+          j.x = pallet.x;
+          p.x = clamp(pallet.x - p.jackAttachSide * j.followOffset, getEffectiveMinX(), getEffectiveMaxX());
+          j.carriedPallet = pallet;
+          pallet.location = 'JACK';
+          pallet.liftY = 7;
+          pallet.y = FLOOR_Y - PALLET_H * 0.5 - pallet.liftY;
           sfx.pump();
-          addFloater(state.pallet.x, getPalletDeckY() - 28, 'PALLET LIFTED!', '#fbbf24');
-          setStatus('Pallet lifted onto Pallet Jack! Haul carefully so tall/unbalanced stacks do not tip!');
+          const env = getPalletEnvelope(pallet);
+          addFloater(pallet.x, getPalletDeckY(pallet) - 24, `LIFTED (${env.totalHeight}px tall)`, '#fbbf24');
+          setStatus(`Pallet lifted (${env.boxCount} boxes, ${env.totalHeight}px tall)! Haul to a Tier 1 Rack bay or Outbound.`);
           refreshHUD();
         });
       }
@@ -1291,15 +1439,17 @@
         const f = state.forklift;
 
         if (p.drivingForklift) {
-          if (f.carriedBox) {
+          if (f.carriedBox || f.carriedPallet) {
             sfx.blocked();
-            setStatus('Place or drop the box on the forks before hopping off the Forklift.');
+            setStatus('Place or Drop your forks load before hopping off the Forklift.');
             return;
           }
           state.pendingAction = null;
           p.drivingForklift = false;
           p.vx = 0;
-          p.x = clamp(f.x - f.facing * 52, 48, WORLD_W - 48);
+          f.vx = 0;
+          f.ax = 0;
+          p.x = clamp(f.x - f.facing * 52, 44, WORLD_W - 44);
           p.y = FLOOR_Y - 40;
           f.forkTargetHeight = 0;
           sfx.forklift();
@@ -1308,42 +1458,151 @@
           return;
         }
 
-        if (p.usingJack || p.carryingPallet || p.heldBox) {
+        if (p.usingJack || p.carriedPallet || p.heldBox) {
           sfx.blocked();
           setStatus('Release what you are holding first before boarding the Forklift.');
           return;
         }
 
         queueOrExecute(f.x, () => {
-          if (p.heldBox || p.usingJack || p.carryingPallet || p.drivingForklift) return;
+          if (p.heldBox || p.usingJack || p.carriedPallet || p.drivingForklift) return;
           p.drivingForklift = true;
           p.x = f.x;
           p.facing = f.facing;
           sfx.forklift();
-          setStatus('Driving Forklift (100 kg lift, reaches Tier 3 high shelves!). Tap Forklift to hop out.');
+          setStatus('Driving Forklift! Tap any pallet base to hoist whole pallets onto Tiers 1, 2, or 3!');
           refreshHUD();
         });
+      }
+
+      function tryForkliftLiftPallet(pallet) {
+        const f = state.forklift;
+        if (!state.player.drivingForklift) return;
+        if (f.carriedBox || f.carriedPallet) {
+          sfx.blocked();
+          setStatus('Forks are already full! Place or Drop your current load first.');
+          return;
+        }
+        if (state.palletJack.carriedPallet === pallet) {
+          state.palletJack.carriedPallet = null;
+        }
+
+        const wasTier = (pallet.location === 'SHELF' && pallet.shelfSlotIndex >= 0)
+          ? RACK_SLOTS[pallet.shelfSlotIndex].tier
+          : 1;
+
+        queueOrExecute(pallet.x, () => {
+          if (!state.player.drivingForklift || f.carriedBox || f.carriedPallet) return;
+          detachPalletFromShelf(pallet);
+          pallet.location = 'FORKLIFT';
+          pallet.liftY = 0;
+          f.carriedPallet = pallet;
+          if (wasTier >= 2) {
+            f.forkHeight = wasTier === 3 ? 204 : 102;
+            f.forkTargetHeight = 0;
+            sfx.lift();
+          } else {
+            sfx.pump();
+          }
+          syncForkliftLoad();
+          const env = getPalletEnvelope(pallet);
+          addFloater(pallet.x, pallet.y - 34, `PALLET LIFTED (${env.totalHeight}px)`, '#fbbf24');
+          setStatus(`Forklift lifted pallet (${env.boxCount} boxes, ${env.totalHeight}px tall)! Tap any Rack bay to store it.`);
+          refreshHUD();
+        });
+      }
+
+      // Place a carried pallet (from Pallet Jack, Forklift, or empty-pallet hands) into a Rack Slot!
+      function tryRackCarriedPallet(slotIdx) {
+        const pallet = getActiveCarriedPallet();
+        if (!pallet) return;
+        if (slotIdx >= getUnlockedRackSlotCount()) return;
+        const bounds = getRackSlotBounds(slotIdx);
+
+        if (state.shelfSlots[slotIdx] !== null) {
+          sfx.blocked();
+          setStatus('That rack bay is already occupied!');
+          return;
+        }
+
+        const p = state.player;
+        // Tier permission check
+        if (p.usingJack && bounds.requiresForkliftForPallet) {
+          sfx.blocked();
+          setStatus(state.ownsForklift
+            ? `Pallet Jack can't reach Tier ${bounds.tier}! Use the Forklift to rack pallets on Tier ${bounds.tier}.`
+            : `Tier ${bounds.tier} pallet racking requires a Forklift! Buy one in the Upgrade Shop.`);
+          return;
+        }
+        if (p.carriedPallet && bounds.tier === 3) {
+          sfx.blocked();
+          setStatus('Tier 3 is too high on foot! Use the Forklift.');
+          return;
+        }
+
+        // Physical Spot Size Clearance Check!
+        const fit = checkPalletFitsSlot(pallet, slotIdx);
+        if (!fit.ok) {
+          sfx.blocked();
+          setStatus(fit.reason);
+          return;
+        }
+
+        // Release from current carrier
+        if (p.drivingForklift) {
+          state.forklift.carriedPallet = null;
+          const liftH = bounds.tier === 3 ? 204 : (bounds.tier === 2 ? 102 : 8);
+          state.forklift.forkHeight = liftH;
+          state.forklift.forkTargetHeight = liftH;
+          state.forklift.forkHoldTimer = 0.25;
+          sfx.lift();
+        } else if (p.usingJack) {
+          state.palletJack.carriedPallet = null;
+          sfx.place();
+        } else if (p.carriedPallet) {
+          p.carriedPallet = null;
+          sfx.place();
+        }
+
+        pallet.location = 'SHELF';
+        pallet.shelfSlotIndex = slotIdx;
+        pallet.liftY = 0;
+        pallet.vx = 0;
+        pallet.ax = 0;
+        pallet.x = bounds.cx;
+        pallet.y = bounds.deckY - PALLET_H * 0.5;
+        state.shelfSlots[slotIdx] = { type: 'PALLET', pallet };
+        syncPalletBoxesWorldPos(pallet);
+
+        const boxCount = getBoxesOnPallet(pallet).length;
+        addFloater(bounds.cx, bounds.deckY - 46, `RACKED PALLET (${boxCount} boxes!)`, '#60a5fa');
+        setStatus(`Stored pallet with ${boxCount} box${boxCount === 1 ? '' : 'es'} in Tier ${bounds.tier} bay (+$${boxCount * STORAGE_BONUS_PER_BOX} shift bonus)!`);
+        refreshHUD();
       }
 
       // ─── Box Picking & Placement ───────────────────────────────────────────
       function detachBoxFromCurrentLocation(box) {
         const oldLoc = box.location;
-        if (oldLoc === 'SHELF') {
-          const si = state.shelfBoxes.indexOf(box);
-          if (si !== -1) state.shelfBoxes[si] = null;
+        const oldPalletId = box.palletId;
+        if (oldLoc === 'SHELF' && box.shelfSlotIndex >= 0) {
+          state.shelfSlots[box.shelfSlotIndex] = null;
           box.shelfSlotIndex = -1;
         } else if (oldLoc === 'OUTBOUND') {
           const oi = state.outboundBoxes.indexOf(box);
           if (oi !== -1) state.outboundBoxes[oi] = null;
         }
         box.supportBox = null;
+        box.palletId = -1;
         box.tilt = 0;
         box.tiltVel = 0;
         box.renderTilt = 0;
         box.angle = 0;
         box.location = 'NONE';
-        if (oldLoc === 'PALLET') refreshCarrierSupports('PALLET');
-        if (oldLoc === 'JACK') refreshCarrierSupports('JACK');
+        if (oldLoc === 'PALLET') {
+          const pl = getPalletById(oldPalletId);
+          if (pl) refreshStackSupports(getBoxesOnPallet(pl));
+        }
+        if (oldLoc === 'JACK') refreshStackSupports(getBoxesOnJackDirect());
       }
 
       function releaseActiveCarriedBox() {
@@ -1362,20 +1621,25 @@
         const f = state.forklift;
         if (box.shipping || box.location === 'FALLING') return;
 
-        // Tier 3 Forklift rule when picking off a high rack on foot
-        if (!p.drivingForklift && box.location === 'SHELF' && box.shelfSlotIndex >= 0) {
-          const meta = RACK_SLOTS[box.shelfSlotIndex];
-          if (meta && meta.requiresForklift) {
-            sfx.blocked();
-            box.shakeTimer = 0.30;
-            setStatus(state.ownsForklift
-              ? 'Tier 3 is too high on foot! Hop into your Forklift to reach Tier 3.'
-              : 'Tier 3 requires a Forklift! Buy one in the Upgrade Shop.');
-            return;
+        // Check if box is on Tier 3 (either loose or on a Tier 3 shelved pallet)
+        let boxTier = 0;
+        if (box.location === 'SHELF' && box.shelfSlotIndex >= 0) {
+          boxTier = RACK_SLOTS[box.shelfSlotIndex].tier;
+        } else if (box.location === 'PALLET') {
+          const pl = getPalletById(box.palletId);
+          if (pl && pl.location === 'SHELF' && pl.shelfSlotIndex >= 0) {
+            boxTier = RACK_SLOTS[pl.shelfSlotIndex].tier;
           }
         }
+        if (!p.drivingForklift && boxTier === 3) {
+          sfx.blocked();
+          box.shakeTimer = 0.30;
+          setStatus(state.ownsForklift
+            ? 'Tier 3 is too high on foot! Hop into your Forklift to reach Tier 3.'
+            : 'Tier 3 requires a Forklift! Buy one in the Upgrade Shop.');
+          return;
+        }
 
-        // Top-layer rule for stacked boxes on Pallet or Pallet Jack
         if ((box.location === 'PALLET' || box.location === 'JACK') && hasBoxAboveOnStack(box)) {
           sfx.blocked();
           box.shakeTimer = 0.30;
@@ -1384,14 +1648,13 @@
         }
 
         if (p.drivingForklift) {
-          if (f.carriedBox) {
+          if (f.carriedBox || f.carriedPallet) {
             sfx.blocked();
-            setStatus('Forks already hold a box! Place it on a rack, pallet, or Outbound lane first.');
+            setStatus('Forks already hold something! Place or Drop it first.');
             return;
           }
-          const wasHighTier = box.location === 'SHELF' && box.shelfSlotIndex >= 0 && RACK_SLOTS[box.shelfSlotIndex].tier >= 2;
-          if (wasHighTier) {
-            f.forkHeight = RACK_SLOTS[box.shelfSlotIndex].tier === 3 ? 154 : 88;
+          if (boxTier >= 2) {
+            f.forkHeight = boxTier === 3 ? 204 : 102;
             f.forkTargetHeight = 0;
             sfx.lift();
           } else {
@@ -1400,22 +1663,17 @@
           detachBoxFromCurrentLocation(box);
           box.location = 'FORKLIFT';
           f.carriedBox = box;
-          syncForkliftBox();
+          syncForkliftLoad();
           reconcileActiveOrder(false);
           setStatus(`Forklift lifted ${SKUS[box.sku].code} (${box.weight} kg).`);
           refreshHUD();
           return;
         }
 
-        if (p.usingJack) {
+        if (p.usingJack || p.carriedPallet) {
           sfx.blocked();
           box.shakeTimer = 0.25;
-          setStatus('Tap your worker to release the Pallet Jack before picking up a box.');
-          return;
-        }
-        if (p.carryingPallet) {
-          sfx.blocked();
-          setStatus('Set down the empty pallet first before picking up a box.');
+          setStatus('Tap your worker to release equipment before picking up a box.');
           return;
         }
         if (p.heldBox) {
@@ -1435,60 +1693,104 @@
         p.heldBox = box;
         reconcileActiveOrder(false);
         sfx.pick();
-        setStatus(`Holding ${SKUS[box.sku].code} (${box.weight} kg). Tap exact spot on Pallet/Jack to balance, or Rack/Outbound.`);
+        setStatus(`Holding ${SKUS[box.sku].code} (${box.weight} kg). Stack onto a Pallet, Outbound lane, or Rack bay.`);
         refreshHUD();
       }
 
-      function tryPlaceOnCarrier(carrierType, worldTapX) {
+      function tryPlaceBoxOnPallet(pallet, worldTapX) {
         const box = getActiveCarriedBox();
         if (!box) return;
-        if (carrierType === 'JACK' && state.pallet.onJack) {
-          // If pallet is currently resting on the jack, place onto the pallet!
-          carrierType = 'PALLET';
-        }
-        const carrier = carrierType === 'PALLET' ? state.pallet : state.palletJack;
-        const deckY = carrierType === 'PALLET' ? getPalletDeckY() : getJackDeckY();
-        const relX = worldTapX - carrier.x;
-        const landing = computeStackLanding(carrierType, relX, box.w, box.h);
 
+        // If pallet is currently sitting inside a Rack bay, check tier reach & slot clearance!
+        if (pallet.location === 'SHELF' && pallet.shelfSlotIndex >= 0) {
+          const bounds = getRackSlotBounds(pallet.shelfSlotIndex);
+          if (bounds.requiresForkliftForBox && !state.player.drivingForklift) {
+            sfx.blocked();
+            setStatus('Tier 3 is too high on foot! Use the Forklift.');
+            return;
+          }
+          const relX = worldTapX - pallet.x;
+          const landing = computeStackLandingOnPallet(pallet, relX, box.w, box.h);
+          const projectedH = Math.round(PALLET_H + landing.stackY + box.h * 0.5);
+          if (projectedH > bounds.clearH) {
+            sfx.blocked();
+            setStatus(`Too tall for this rack bay (${projectedH}px > ${bounds.clearH}px clearance)!`);
+            return;
+          }
+        }
+
+        const relX = worldTapX - pallet.x;
+        const landing = computeStackLandingOnPallet(pallet, relX, box.w, box.h);
         releaseActiveCarriedBox();
-        box.location = carrierType;
+        box.location = 'PALLET';
+        box.palletId = pallet.id;
         box.relX = landing.relX;
         box.stackY = landing.stackY;
         box.supportBox = landing.supportBox;
         box.tilt = 0;
         box.tiltVel = 0;
         box.renderTilt = 0;
-        box.x = carrier.x + box.relX;
-        box.y = deckY - box.stackY;
-
+        syncPalletBoxesWorldPos(pallet);
         sfx.place();
-        const count = carrierType === 'PALLET' ? getBoxesOnPallet().length : getBoxesOnJack().length;
-        setStatus(`Stacked ${SKUS[box.sku].code} (${box.weight} kg) on ${carrierType === 'PALLET' ? 'Pallet' : 'Pallet Jack'} (${count} total — no limit, keep it balanced!).`);
+
+        const env = getPalletEnvelope(pallet);
+        setStatus(`Stacked ${SKUS[box.sku].code} on Pallet #${pallet.id} (${env.boxCount} boxes, ${env.totalHeight}px tall).`);
         refreshHUD();
       }
 
-      function tryPlaceShelf(slotIdx) {
+      function tryPlaceBoxOnJack(worldTapX) {
+        const box = getActiveCarriedBox();
+        if (!box) return;
+        if (state.palletJack.carriedPallet) {
+          tryPlaceBoxOnPallet(state.palletJack.carriedPallet, worldTapX);
+          return;
+        }
+        const relX = worldTapX - state.palletJack.x;
+        const landing = computeStackLandingOnJack(relX, box.w, box.h);
+        releaseActiveCarriedBox();
+        box.location = 'JACK';
+        box.palletId = -1;
+        box.relX = landing.relX;
+        box.stackY = landing.stackY;
+        box.supportBox = landing.supportBox;
+        box.tilt = 0;
+        box.tiltVel = 0;
+        box.renderTilt = 0;
+        box.x = state.palletJack.x + box.relX;
+        box.y = getJackDeckY() - box.stackY;
+        sfx.place();
+        setStatus(`Balanced ${SKUS[box.sku].code} directly on Pallet Jack forks.`);
+        refreshHUD();
+      }
+
+      // Placing a SINGLE LOOSE BOX directly in an empty Rack bay (takes up that whole spot!)
+      function tryPlaceLooseBoxOnShelf(slotIdx) {
         const box = getActiveCarriedBox();
         if (!box) return;
         if (slotIdx >= getUnlockedRackSlotCount()) return;
-        const pos = getRackSlotPosition(slotIdx);
+        const bounds = getRackSlotBounds(slotIdx);
 
-        if (pos.requiresForklift && !state.player.drivingForklift) {
-          sfx.blocked();
-          setStatus(state.ownsForklift
-            ? 'Tier 3 shelf is too high! Hop into your Forklift to place boxes on Tier 3.'
-            : 'Tier 3 shelf requires a Forklift! Buy one in the Upgrade Shop.');
+        // If bay already holds a PALLET, stack the box onto that shelved pallet!
+        const occ = state.shelfSlots[slotIdx];
+        if (occ && occ.type === 'PALLET') {
+          tryPlaceBoxOnPallet(occ.pallet, bounds.cx);
           return;
         }
-        if (state.shelfBoxes[slotIdx] !== null) {
+        if (occ !== null) {
           sfx.blocked();
-          setStatus('That rack slot is already occupied.');
+          setStatus('That rack bay is already occupied by a loose box! Use a pallet to fit multiple boxes per bay.');
+          return;
+        }
+        if (bounds.requiresForkliftForBox && !state.player.drivingForklift) {
+          sfx.blocked();
+          setStatus(state.ownsForklift
+            ? 'Tier 3 is too high! Use the Forklift to place boxes on Tier 3.'
+            : 'Tier 3 requires a Forklift! Buy one in the Upgrade Shop.');
           return;
         }
 
         if (state.player.drivingForklift) {
-          const liftH = pos.tier === 3 ? 154 : (pos.tier === 2 ? 88 : 16);
+          const liftH = bounds.tier === 3 ? 204 : (bounds.tier === 2 ? 102 : 8);
           state.forklift.forkHeight = liftH;
           state.forklift.forkTargetHeight = liftH;
           state.forklift.forkHoldTimer = 0.25;
@@ -1500,11 +1802,11 @@
         releaseActiveCarriedBox();
         box.location = 'SHELF';
         box.shelfSlotIndex = slotIdx;
-        box.x = pos.x;
-        box.y = RACK_TIER_DECK_YS[pos.tier - 1] - box.h * 0.5;
-        state.shelfBoxes[slotIdx] = box;
-        addFloater(box.x, box.y - box.h * 0.5 - 6, 'SAFE +$5', '#60a5fa');
-        setStatus(`Stored ${SKUS[box.sku].code} on Tier ${pos.tier} (+$5 shift-end storage bonus, no penalty!).`);
+        box.x = bounds.cx;
+        box.y = bounds.deckY - box.h * 0.5;
+        state.shelfSlots[slotIdx] = { type: 'BOX', box };
+        addFloater(box.x, box.y - box.h * 0.5 - 6, '1 BOX (FULL BAY)', '#fbbf24');
+        setStatus(`Placed loose ${SKUS[box.sku].code} in Tier ${bounds.tier} (takes whole bay — rack a pallet to store many boxes!).`);
         refreshHUD();
       }
 
@@ -1529,7 +1831,7 @@
         const nowChecked = active ? active.items.filter(i => i.checked).length : 0;
 
         if (active && active.completing) {
-          // Completion handled inside reconcileActiveOrder
+          // Handled inside reconcileActiveOrder
         } else if (active && nowChecked > prevChecked) {
           sfx.check();
           addFloater(box.x, box.y - box.h * 0.5 - 8, `✓ ${SKUS[box.sku].code}`, '#4ade80');
@@ -1568,41 +1870,50 @@
         return wx >= f.x - 54 && wx <= f.x + 62 && wy >= f.y - 82 && wy <= f.y + 28;
       }
 
-      function pointInPalletDropZone(wx, wy) {
-        if (state.player.carryingPallet) return false;
-        const deckY = getPalletDeckY();
-        const highestTop = getBoxesOnPallet().reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
-        const topReach = Math.min(deckY - 70, deckY - highestTop - 56);
-        return wx >= state.pallet.x - PALLET_W * 0.5 - 6 &&
-               wx <= state.pallet.x + PALLET_W * 0.5 + 6 &&
-               wy >= topReach &&
-               wy <= FLOOR_Y + 8;
-      }
-
-      function pointInPalletBase(wx, wy) {
-        if (state.player.carryingPallet) return false;
-        const deckY = getPalletDeckY();
-        return wx >= state.pallet.x - PALLET_W * 0.5 - 4 &&
-               wx <= state.pallet.x + PALLET_W * 0.5 + 4 &&
-               wy >= deckY - 8 &&
-               wy <= FLOOR_Y + 8;
-      }
-
       function pointInPalletJack(wx, wy) {
         const j = state.palletJack;
-        return wx >= j.x - 68 && wx <= j.x + 68 && wy >= j.y - 68 && wy <= j.y + 18;
+        return wx >= j.x - 62 && wx <= j.x + 62 && wy >= j.y - 66 && wy <= j.y + 18;
       }
 
       function pointInJackDropZone(wx, wy) {
-        if (state.pallet.onJack) return false;
+        if (state.palletJack.carriedPallet) return false;
         const j = state.palletJack;
         const deckY = getJackDeckY();
-        const highestTop = getBoxesOnJack().reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
-        const topReach = Math.min(deckY - 64, deckY - highestTop - 52);
-        return wx >= j.x - JACK_FORK_W * 0.5 - 4 &&
-               wx <= j.x + JACK_FORK_W * 0.5 + 4 &&
-               wy >= topReach &&
-               wy <= FLOOR_Y + 8;
+        const highestTop = getBoxesOnJackDirect().reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
+        const topReach = Math.min(deckY - 62, deckY - highestTop - 48);
+        return wx >= j.x - JACK_FORK_W * 0.5 - 4 && wx <= j.x + JACK_FORK_W * 0.5 + 4 &&
+               wy >= topReach && wy <= FLOOR_Y + 8;
+      }
+
+      function getPalletBaseAtPoint(wx, wy, includeShelved = true) {
+        for (let i = state.pallets.length - 1; i >= 0; i--) {
+          const pl = state.pallets[i];
+          if (pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
+          if (!includeShelved && pl.location === 'SHELF') continue;
+          const deckY = getPalletDeckY(pl);
+          if (wx >= pl.x - PALLET_W * 0.5 - 4 && wx <= pl.x + PALLET_W * 0.5 + 4 &&
+              wy >= deckY - 6 && wy <= pl.y + PALLET_H * 0.5 + 10) {
+            return pl;
+          }
+        }
+        return null;
+      }
+
+      function getPalletDropTargetAtPoint(wx, wy) {
+        for (let i = state.pallets.length - 1; i >= 0; i--) {
+          const pl = state.pallets[i];
+          if (pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
+          const deckY = getPalletDeckY(pl);
+          const highestTop = getBoxesOnPallet(pl).reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
+          const topReach = pl.location === 'SHELF'
+            ? deckY - RACK_TIER_CLEAR_H[RACK_SLOTS[pl.shelfSlotIndex].tier - 1]
+            : Math.min(deckY - 68, deckY - highestTop - 52);
+          if (wx >= pl.x - PALLET_W * 0.5 - 4 && wx <= pl.x + PALLET_W * 0.5 + 4 &&
+              wy >= topReach && wy <= pl.y + PALLET_H * 0.5 + 8) {
+            return pl;
+          }
+        }
+        return null;
       }
 
       function getBoxAtPoint(wx, wy) {
@@ -1610,7 +1921,7 @@
         for (let i = state.boxes.length - 1; i >= 0; i--) {
           const b = state.boxes[i];
           if (b === carried || b.shipping || b.location === 'FALLING') continue;
-          if (Math.abs(wx - b.x) <= b.w * 0.5 + 5 && Math.abs(wy - b.y) <= b.h * 0.5 + 5) {
+          if (Math.abs(wx - b.x) <= b.w * 0.5 + 4 && Math.abs(wy - b.y) <= b.h * 0.5 + 4) {
             return b;
           }
         }
@@ -1620,8 +1931,9 @@
       function getRackSlotAtPoint(wx, wy) {
         const count = getUnlockedRackSlotCount();
         for (let i = 0; i < count; i++) {
-          const s = getRackSlotPosition(i);
-          if (Math.abs(wx - s.x) <= SLOT_W * 0.5 + 4 && Math.abs(wy - s.y) <= SLOT_H * 0.5 + 4) {
+          const b = getRackSlotBounds(i);
+          if (wx >= b.cx - b.clearW * 0.5 && wx <= b.cx + b.clearW * 0.5 &&
+              wy >= b.topY && wy <= b.deckY + 6) {
             return i;
           }
         }
@@ -1645,54 +1957,83 @@
         }
 
         const p = state.player;
-        const carried = getActiveCarriedBox();
+        const carriedBox = getActiveCarriedBox();
+        const carriedPallet = getActiveCarriedPallet();
 
-        // 2. While carrying an EMPTY pallet by hand
-        if (p.carryingPallet) {
+        // 2. Carrying an EMPTY pallet by hand
+        if (p.carriedPallet) {
+          const slotIdx = getRackSlotAtPoint(wx, wy);
+          if (slotIdx !== -1) {
+            const b = getRackSlotBounds(slotIdx);
+            queueOrExecute(b.cx, () => tryRackCarriedPallet(slotIdx));
+            return;
+          }
           if (pointInPlayer(wx, wy)) {
-            tryGrabOrDropEmptyPallet();
+            dropCarriedEmptyPallet();
             return;
           }
           walkToFloor(wx);
           return;
         }
 
-        // 3. While holding a box (on foot or on Forklift forks)
-        if (carried) {
-          const slotIdx = getRackSlotAtPoint(wx, wy);
-          if (slotIdx !== -1) {
-            const pos = getRackSlotPosition(slotIdx);
-            queueOrExecute(pos.x, () => tryPlaceShelf(slotIdx));
+        // 3. Holding a BOX (on foot or on Forklift forks)
+        if (carriedBox) {
+          // Check pallets first (both floor pallets & shelved pallets!) so you can stack boxes onto any pallet at exact X!
+          const dropPallet = getPalletDropTargetAtPoint(wx, wy);
+          if (dropPallet) {
+            const dropX = wx;
+            queueOrExecute(dropPallet.x, () => tryPlaceBoxOnPallet(dropPallet, dropX));
             return;
           }
-          if (pointInPalletDropZone(wx, wy)) {
-            const dropX = wx;
-            queueOrExecute(state.pallet.x, () => tryPlaceOnCarrier('PALLET', dropX));
+          const slotIdx = getRackSlotAtPoint(wx, wy);
+          if (slotIdx !== -1) {
+            const b = getRackSlotBounds(slotIdx);
+            queueOrExecute(b.cx, () => tryPlaceLooseBoxOnShelf(slotIdx));
             return;
           }
           if (pointInJackDropZone(wx, wy)) {
             const dropX = wx;
-            queueOrExecute(state.palletJack.x, () => tryPlaceOnCarrier('JACK', dropX));
+            queueOrExecute(state.palletJack.x, () => tryPlaceBoxOnJack(dropX));
             return;
           }
           if (pointInOutbound(wx, wy)) {
-            queueOrExecute(1090, tryPlaceOutbound);
+            queueOrExecute(1100, tryPlaceOutbound);
             return;
           }
           if (pointInPlayer(wx, wy)) {
             setStatus(p.drivingForklift
-              ? 'Place the box on a rack, pallet, or Outbound lane (or tap Drop) before hopping off.'
-              : 'Place or drop your held box first before using equipment.');
+              ? 'Place the box on a pallet, rack, or Outbound (or tap Drop) before hopping off.'
+              : 'Place or drop your held box first.');
             return;
           }
           walkToFloor(wx);
           return;
         }
 
-        // 4. While driving Forklift (forks empty)
+        // 4. Driving Forklift (carrying a loaded PALLET or empty forks)
         if (p.drivingForklift) {
+          if (state.forklift.carriedPallet) {
+            const slotIdx = getRackSlotAtPoint(wx, wy);
+            if (slotIdx !== -1) {
+              const b = getRackSlotBounds(slotIdx);
+              queueOrExecute(b.cx, () => tryRackCarriedPallet(slotIdx));
+              return;
+            }
+            if (pointInForklift(wx, wy)) {
+              setStatus('Tap a Rack bay to store this pallet, or tap Drop to set it on the floor.');
+              return;
+            }
+            walkToFloor(wx);
+            return;
+          }
+          // Empty Forklift forks: tap Forklift to hop out, tap Pallet base to hoist whole pallet, tap Box to pick 1 box!
           if (pointInForklift(wx, wy)) {
             toggleForkliftUse();
+            return;
+          }
+          const clickedPalletBase = getPalletBaseAtPoint(wx, wy, true);
+          if (clickedPalletBase) {
+            tryForkliftLiftPallet(clickedPalletBase);
             return;
           }
           const clickedBox = getBoxAtPoint(wx, wy);
@@ -1704,14 +2045,33 @@
           return;
         }
 
-        // 5. While pulling/pushing the Pallet Jack
+        // 5. Pulling/pushing the Pallet Jack
         if (p.usingJack) {
           if (pointInPlayer(wx, wy)) {
             togglePalletJackUse();
             return;
           }
-          if (pointInPalletBase(wx, wy) || (state.pallet.onJack && pointInPalletDropZone(wx, wy))) {
-            tryEngageOrReleasePalletWithJack();
+          if (state.palletJack.carriedPallet) {
+            // Tap an empty Rack bay to slide the pallet in!
+            const slotIdx = getRackSlotAtPoint(wx, wy);
+            if (slotIdx !== -1) {
+              const b = getRackSlotBounds(slotIdx);
+              queueOrExecute(b.cx, () => tryRackCarriedPallet(slotIdx));
+              return;
+            }
+            // Tap the carried pallet itself to lower it onto the floor right here!
+            const dropPl = getPalletDropTargetAtPoint(wx, wy);
+            if (dropPl === state.palletJack.carriedPallet) {
+              tryJackLiftPallet(dropPl);
+              return;
+            }
+            walkToFloor(wx);
+            return;
+          }
+          // Empty Pallet Jack: tap any pallet (base or boxes on it!) to slide under & lift it!
+          const targetPallet = getPalletBaseAtPoint(wx, wy, true) || getPalletDropTargetAtPoint(wx, wy);
+          if (targetPallet) {
+            tryJackLiftPallet(targetPallet);
             return;
           }
           if (pointInPalletJack(wx, wy)) {
@@ -1720,11 +2080,6 @@
           }
           const blockedBox = getBoxAtPoint(wx, wy);
           if (blockedBox) {
-            if (!state.pallet.onJack && blockedBox.location === 'PALLET') {
-              // Tapping a loaded pallet while pulling the empty jack slides forks under it!
-              tryEngageOrReleasePalletWithJack();
-              return;
-            }
             sfx.blocked();
             blockedBox.shakeTimer = 0.25;
             setStatus('Tap your worker to release the Pallet Jack before picking up a box.');
@@ -1734,7 +2089,7 @@
           return;
         }
 
-        // 6. On foot, empty-handed: boxes first, then Forklift, Pallet Base (empty=carry, loaded=need jack), Jack, Worker, Floor
+        // 6. On foot, empty-handed: boxes first, then Forklift, then Pallet base, then Pallet Jack / Worker, then floor
         const clickedBox = getBoxAtPoint(wx, wy);
         if (clickedBox) {
           queueOrExecute(clickedBox.x, () => tryPickUpBox(clickedBox));
@@ -1746,8 +2101,9 @@
           return;
         }
 
-        if (pointInPalletBase(wx, wy)) {
-          queueOrExecute(state.pallet.x, tryGrabOrDropEmptyPallet);
+        const clickedPallet = getPalletBaseAtPoint(wx, wy, true);
+        if (clickedPallet) {
+          queueOrExecute(clickedPallet.x, () => tryGrabEmptyPalletByHand(clickedPallet));
           return;
         }
 
@@ -1759,7 +2115,7 @@
         walkToFloor(wx);
       }
 
-      // ─── Shift Lifecycle & Penalty Calculation ─────────────────────────────
+      // ─── Shift Lifecycle & Penalties ───────────────────────────────────────
       function startShift(num) {
         state.shiftNumber = num;
         state.shiftTimeLeft = SHIFT_DURATION_BASE + (num - 1) * 10;
@@ -1767,13 +2123,15 @@
         state.shiftOrderEarnings = 0;
         state.shiftStorageBonus = 0;
         state.shiftShelvedCount = 0;
+        state.shiftDockFees = 0;
         state.shiftPenalty = 0;
         state.shiftUnshelvedCount = 0;
         state.shiftOrdersCompleted = 0;
         state.shiftOrdersMissed = 0;
         state.autoDeliveryTimer = AUTO_DELIVERY_INTERVAL;
-        state.timeSinceLastDelivery = 0;
         state.manualDeliveryCooldown = 0;
+        state.waitingDeliveries = 0;
+        state.dockWaitTick = 0;
         state.pendingAction = null;
         state.orders = [];
         state.activeOrderId = null;
@@ -1781,11 +2139,12 @@
         state.shiftActive = true;
         shopModal.classList.add('hidden');
 
-        if (getBoxesOnPallet().length < 3) {
-          spawnInboundDelivery(3 - getBoxesOnPallet().length);
+        // Spawn an incoming pallet right at shift start if Inbound is clear
+        if (!isInboundDockBlocked()) {
+          spawnInboundPalletShipment(3);
         }
 
-        setStatus(`Shift ${num}: Balance boxes on the pallet & haul with the Pallet Jack! Rare rush orders incoming.`);
+        setStatus(`Shift ${num}: Haul the incoming pallet out of Inbound & rack it before the next truck arrives!`);
         refreshHUD();
       }
 
@@ -1794,10 +2153,11 @@
         state.pendingAction = null;
         state.player.hasTarget = false;
         state.player.vx = 0;
-        state.pallet.vx = 0;
-        state.pallet.ax = 0;
         state.palletJack.vx = 0;
         state.palletJack.ax = 0;
+        state.forklift.vx = 0;
+        state.forklift.ax = 0;
+        for (const pl of state.pallets) { pl.vx = 0; pl.ax = 0; }
         state.walkMarker.visible = false;
 
         for (let i = state.orders.length - 1; i >= 0; i--) {
@@ -1817,7 +2177,7 @@
         state.shiftUnshelvedCount = unshelved;
         state.shiftPenalty = rawPenalty;
 
-        if (rawPenalty > storageBonus) sfx.penalty();
+        if (rawPenalty + state.shiftDockFees > storageBonus + state.shiftOrderEarnings) sfx.penalty();
         else sfx.order();
 
         refreshHUD();
@@ -1829,6 +2189,8 @@
         shopTitle.textContent = `Shift ${state.shiftNumber} Complete!`;
         bdOrders.textContent = `${state.shiftOrdersCompleted} (+$${state.shiftOrderEarnings})`;
         bdStorage.textContent = `${state.shiftShelvedCount} box${state.shiftShelvedCount === 1 ? '' : 'es'} (+$${state.shiftStorageBonus})`;
+        bdDock.textContent = state.shiftDockFees > 0 ? `-$${state.shiftDockFees}` : '$0 (Dock kept clear!)';
+        bdDock.className = state.shiftDockFees > 0 ? 'text-[var(--error)]' : 'text-[var(--success)]';
 
         if (state.shiftUnshelvedCount > 0) {
           bdPenalty.textContent = `${state.shiftUnshelvedCount} box${state.shiftUnshelvedCount === 1 ? '' : 'es'} (-$${state.shiftPenalty})`;
@@ -1839,39 +2201,36 @@
         }
         shopCash.textContent = `$${state.cash}`;
 
-        // 1. Storage Rack
         if (state.rackLevel >= MAX_UPGRADE_LEVEL) {
-          upgRackTitle.textContent = `Storage Rack (Lv.${state.rackLevel} MAX — 9 Slots)`;
-          upgRackDesc.textContent = '3×3 full rack (Tiers 1–2 by hand, Tier 3 via Forklift)';
+          upgRackTitle.textContent = `Storage Rack (Lv.${state.rackLevel} MAX — 9 Bays)`;
+          upgRackDesc.textContent = '3×3 full pallet rack (Tier 1 Jack, Tiers 2–3 Forklift)';
           btnBuyRack.textContent = 'MAXED';
           btnBuyRack.disabled = true;
         } else {
           const cost = RACK_COSTS[state.rackLevel];
           const nextDesc = state.rackLevel === 1
-            ? 'Adds Tier 2 shelf (2 → 4 box capacity)'
+            ? 'Adds Tier 2 bays (2 → 4 bays; boxes by hand, pallets via Forklift)'
             : (state.rackLevel === 2
-              ? 'Adds Tier 3 HIGH shelf (4 → 6 slots — needs Forklift!)'
-              : 'Widens all 3 tiers (6 → 9 total box slots!)');
+              ? 'Adds tall Tier 3 High Bays (4 → 6 bays, 116px height — Forklift only!)'
+              : 'Widens all 3 tiers (6 → 9 total pallet bays!)');
           upgRackTitle.textContent = `Storage Rack (Lv.${state.rackLevel} → ${state.rackLevel + 1})`;
           upgRackDesc.textContent = nextDesc;
           btnBuyRack.textContent = `Buy $${cost}`;
           btnBuyRack.disabled = state.cash < cost;
         }
 
-        // 2. Forklift
         if (state.ownsForklift) {
           upgForkliftTitle.textContent = 'Forklift (OWNED)';
-          upgForkliftDesc.textContent = 'Parked in warehouse — tap it to drive & reach Tier 3 shelves!';
+          upgForkliftDesc.textContent = 'Tap Forklift to drive & hoist whole pallets onto Tiers 1–3!';
           btnBuyForklift.textContent = 'OWNED';
           btnBuyForklift.disabled = true;
         } else {
           upgForkliftTitle.textContent = 'Forklift (Unlock)';
-          upgForkliftDesc.textContent = 'Required for Tier 3 shelves · 100 kg lift · Fast driving';
+          upgForkliftDesc.textContent = 'Hoist whole pallets to Tier 2 & tall Tier 3 bays · 100 kg lift';
           btnBuyForklift.textContent = `Buy $${FORKLIFT_COST}`;
           btnBuyForklift.disabled = state.cash < FORKLIFT_COST;
         }
 
-        // 3. Pallet Jack Suspension
         if (state.jackLevel >= MAX_UPGRADE_LEVEL) {
           upgJackTitle.textContent = `Jack Suspension (Lv.${state.jackLevel} MAX)`;
           upgJackDesc.textContent = 'Maximum hydraulic damping for tall balanced stacks!';
@@ -1885,7 +2244,6 @@
           btnBuyJack.disabled = state.cash < cost;
         }
 
-        // 4. Work Boots
         if (state.speedLevel >= MAX_UPGRADE_LEVEL) {
           upgSpeedTitle.textContent = `Work Boots (Lv.${state.speedLevel} MAX)`;
           upgSpeedDesc.textContent = `Walk speed: ${state.player.baseSpeed} px/s`;
@@ -1899,7 +2257,6 @@
           btnBuySpeed.disabled = state.cash < cost;
         }
 
-        // 5. Lifting Belt
         if (state.strengthLevel >= MAX_UPGRADE_LEVEL) {
           upgStrengthTitle.textContent = `Lifting Belt (Lv.${state.strengthLevel} MAX)`;
           upgStrengthDesc.textContent = `Manual carry cap: ${state.player.maxCarryWeight} kg + Heavy★ crates`;
@@ -1923,41 +2280,62 @@
         elTime.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
         elTime.style.color = state.shiftTimeLeft <= 20 ? 'var(--error)' : 'var(--foreground)';
         elCash.textContent = `$${state.cash}`;
-        elOrdersCount.textContent = `Shipped: ${state.totalOrdersCompleted}`;
+
+        if (state.waitingDeliveries > 0) {
+          elWaiting.classList.remove('hidden');
+          elWaiting.textContent = `Delivery Waiting: ${state.waitingDeliveries} (-$${DOCK_WAIT_FEE_PER_TRUCK * state.waitingDeliveries}/3s)`;
+        } else {
+          elWaiting.classList.add('hidden');
+        }
 
         const unshelved = countUnshelvedBoxes();
         elUnshelved.textContent = `Unshelved: ${unshelved} (-$${unshelved * UNSHELVED_PENALTY_PER_BOX})`;
         elUnshelved.style.color = unshelved === 0 ? 'var(--success)' : 'var(--warning)';
 
         const p = state.player;
-        const carried = getActiveCarriedBox();
+        const carriedBox = getActiveCarriedBox();
         let modeTxt;
         if (p.drivingForklift) {
-          modeTxt = `Forklift (${carried ? SKUS[carried.sku].code + ' ' + carried.weight + 'kg' : 'Empty'})`;
-        } else if (p.carryingPallet) {
-          modeTxt = 'Carrying Empty Pallet';
+          if (state.forklift.carriedPallet) {
+            const env = getPalletEnvelope(state.forklift.carriedPallet);
+            modeTxt = `Forklift Pallet (${env.boxCount} boxes, ${env.totalHeight}px tall)`;
+          } else if (carriedBox) {
+            modeTxt = `Forklift (${SKUS[carriedBox.sku].code} ${carriedBox.weight}kg)`;
+          } else {
+            modeTxt = 'Forklift (Empty)';
+          }
+        } else if (p.carriedPallet) {
+          modeTxt = `Empty Pallet #${p.carriedPallet.id}`;
         } else if (p.usingJack) {
-          modeTxt = state.pallet.onJack
-            ? `Jacking Pallet (${getBoxesOnPallet().length} boxes, ${getPalletTotalWeight()} kg)`
-            : `Pallet Jack (${getBoxesOnJack().length} boxes)`;
-        } else if (carried) {
-          modeTxt = `${SKUS[carried.sku].code} (${carried.weight}/${p.maxCarryWeight} kg)`;
+          if (state.palletJack.carriedPallet) {
+            const env = getPalletEnvelope(state.palletJack.carriedPallet);
+            modeTxt = `Jack Pallet (${env.boxCount} boxes, ${env.totalHeight}px tall)`;
+          } else {
+            modeTxt = `Pallet Jack (${getBoxesOnJackDirect().length} boxes)`;
+          }
+        } else if (carriedBox) {
+          modeTxt = `${SKUS[carriedBox.sku].code} (${carriedBox.weight}/${p.maxCarryWeight} kg)`;
         } else {
           modeTxt = `Hands (0/${p.maxCarryWeight} kg)`;
         }
 
         elStats.textContent =
-          `${modeTxt} · Pallet: ${getBoxesOnPallet().length} boxes (${getPalletTotalWeight()} kg) · Rack: ${countShelvedBoxes()}/${getUnlockedRackSlotCount()}`;
+          `${modeTxt} · Rack: ${countOccupiedRackBays()}/${getUnlockedRackSlotCount()} bays (${countShelvedBoxes()} boxes)`;
 
         btnPace.textContent = state.haulPace === 'slow' ? 'Pace: Careful' : 'Pace: Fast';
         btnPace.style.borderColor = state.haulPace === 'slow' ? 'var(--success)' : 'var(--warning)';
 
-        btnDrop.disabled = !state.shiftActive || (!carried && !p.carryingPallet);
+        const canDrop = Boolean(carriedBox || p.carriedPallet || (p.drivingForklift && state.forklift.carriedPallet));
+        btnDrop.disabled = !state.shiftActive || !canDrop;
+
+        if (state.shiftActive && p.carriedPallet) btnRecycle.classList.remove('hidden');
+        else btnRecycle.classList.add('hidden');
+
         if (state.manualDeliveryCooldown > 0) {
           btnDelivery.textContent = `Wait (${Math.ceil(state.manualDeliveryCooldown)}s)`;
           btnDelivery.disabled = true;
         } else {
-          btnDelivery.textContent = '+ Delivery';
+          btnDelivery.textContent = '+ Truck';
           btnDelivery.disabled = !state.shiftActive;
         }
 
@@ -1970,40 +2348,62 @@
         state.haulPace = state.haulPace === 'fast' ? 'slow' : 'fast';
         sfx.pick();
         setStatus(state.haulPace === 'slow'
-          ? 'Careful pace: smooth & steady — ideal for tall or heavy stacks!'
-          : 'Fast pace: speedy hauling — watch out for wobbling or unbalanced stacks!');
+          ? 'Careful pace: smooth & steady — ideal for tall or heavy pallet stacks!'
+          : 'Fast pace: speedy hauling — watch out for tipping unbalanced stacks!');
         refreshHUD();
       });
 
       btnDelivery.addEventListener('click', () => {
         if (!state.shiftActive || state.manualDeliveryCooldown > 0) return;
-        const n = spawnInboundDelivery(2);
-        if (n > 0) {
-          sfx.truck();
-          state.manualDeliveryCooldown = MANUAL_DELIVERY_COOLDOWN;
-          state.autoDeliveryTimer = AUTO_DELIVERY_INTERVAL;
-          addFloater(state.pallet.x, getPalletDeckY() - 90, `+${n} BOXES`, '#60a5fa');
-          setStatus(`Delivery arrived: +${n} boxes stacked on Inbound (no pallet limit!).`);
-        }
+        triggerIncomingTruck(true);
+        state.manualDeliveryCooldown = MANUAL_DELIVERY_COOLDOWN;
+        state.autoDeliveryTimer = AUTO_DELIVERY_INTERVAL;
+        refreshHUD();
+      });
+
+      btnRecycle.addEventListener('click', () => {
+        const p = state.player;
+        if (!state.shiftActive || !p.carriedPallet) return;
+        const pl = p.carriedPallet;
+        p.carriedPallet = null;
+        const idx = state.pallets.indexOf(pl);
+        if (idx !== -1) state.pallets.splice(idx, 1);
+        sfx.place();
+        setStatus('Cleared empty pallet out of the warehouse.');
         refreshHUD();
       });
 
       btnDrop.addEventListener('click', () => {
         if (!state.shiftActive) return;
         const p = state.player;
-        if (p.carryingPallet) {
-          tryGrabOrDropEmptyPallet();
+        if (p.carriedPallet) {
+          dropCarriedEmptyPallet();
+          return;
+        }
+        if (p.drivingForklift && state.forklift.carriedPallet) {
+          const pl = state.forklift.carriedPallet;
+          state.forklift.carriedPallet = null;
+          state.forklift.forkTargetHeight = 0;
+          pl.location = 'FLOOR';
+          pl.x = clamp(state.forklift.x + state.forklift.facing * 56, 74, WORLD_W - 74);
+          pl.y = FLOOR_Y - PALLET_H * 0.5;
+          pl.vx = 0;
+          pl.ax = 0;
+          syncPalletBoxesWorldPos(pl);
+          sfx.place();
+          setStatus('Set pallet down on the floor with Forklift.');
+          refreshHUD();
           return;
         }
         const carried = getActiveCarriedBox();
         if (!carried) return;
         releaseActiveCarriedBox();
         carried.location = 'FLOOR';
-        carried.x = clamp(p.x + p.facing * 52, 64, WORLD_W - 64);
+        carried.x = clamp(p.x + p.facing * 52, 56, WORLD_W - 56);
         carried.y = FLOOR_Y - carried.h * 0.5;
         state.pendingAction = null;
         sfx.place();
-        setStatus(`Dropped ${SKUS[carried.sku].code} on the floor (shelve before shift ends!).`);
+        setStatus(`Dropped ${SKUS[carried.sku].code} on the floor (remember to store on a rack before shift ends!).`);
         refreshHUD();
       });
 
@@ -2072,7 +2472,7 @@
 
       // Quick-nav buttons
       document.getElementById('nav-inbound').addEventListener('click', () => {
-        if (state.shiftActive) walkToFloor(245);
+        if (state.shiftActive) walkToFloor(215);
       });
       document.getElementById('nav-jack').addEventListener('click', () => {
         if (state.shiftActive) walkToFloor(state.palletJack.x);
@@ -2086,11 +2486,11 @@
           state.camManualOverride = true;
           state.camTargetX = clamp(INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5 - state.viewW * 0.45, 0, WORLD_W - state.viewW);
         } else {
-          walkToFloor(868);
+          walkToFloor(890);
         }
       });
       document.getElementById('nav-outbound').addEventListener('click', () => {
-        if (state.shiftActive) walkToFloor(990);
+        if (state.shiftActive) walkToFloor(1005);
       });
 
       // ─── Canvas Sizing & Pointer Input ─────────────────────────────────────
@@ -2110,7 +2510,7 @@
           state.viewOffsetX = (rect.width - WORLD_W * state.viewScale) * 0.5;
           state.viewOffsetY = (rect.height - WORLD_H * state.viewScale) * 0.5;
         } else {
-          state.viewScale = Math.max(scaleByH * 0.96, 0.72);
+          state.viewScale = Math.max(scaleByH * 0.96, 0.70);
           state.viewW = rect.width / state.viewScale;
           state.viewOffsetX = 0;
           state.viewOffsetY = rect.height - WORLD_H * state.viewScale;
@@ -2135,7 +2535,6 @@
         state.clockPulse += dt;
         if (state.outboundFlash > 0) state.outboundFlash = Math.max(0, state.outboundFlash - dt);
 
-        // Hydraulic fork lift animation
         const f = state.forklift;
         if (f.forkHoldTimer > 0) {
           f.forkHoldTimer -= dt;
@@ -2143,7 +2542,6 @@
         }
         f.forkHeight += (f.forkTargetHeight - f.forkHeight) * Math.min(1, dt * 10);
 
-        // Update falling boxes & floaters even at shift end
         updateFallingBoxes(dt);
         for (let i = state.floaters.length - 1; i >= 0; i--) {
           const fl = state.floaters[i];
@@ -2157,20 +2555,20 @@
 
         if (!state.shiftActive) return;
 
-        // Shift timer + 20s warning
+        // Shift timer
         state.shiftTimeLeft = Math.max(0, state.shiftTimeLeft - dt);
         if (!state.warnedEndOfShift && state.shiftTimeLeft <= 20) {
           state.warnedEndOfShift = true;
           const unshelved = countUnshelvedBoxes();
           if (unshelved > 0) {
-            setStatus(`20s left! Shelve leftover boxes to avoid -$${UNSHELVED_PENALTY_PER_BOX}/box penalty!`);
+            setStatus(`20s left! Rack your pallets/boxes to avoid -$${UNSHELVED_PENALTY_PER_BOX}/box penalty!`);
           }
         }
         if (state.manualDeliveryCooldown > 0) {
           state.manualDeliveryCooldown = Math.max(0, state.manualDeliveryCooldown - dt);
         }
 
-        // Order timers & completing animations
+        // Order timers
         for (let i = state.orders.length - 1; i >= 0; i--) {
           const o = state.orders[i];
           if (o.completing) {
@@ -2184,7 +2582,7 @@
             const wasActive = state.activeOrderId === o.id;
             state.orders.splice(i, 1);
             if (wasActive) state.activeOrderId = null;
-            setStatus(`Order #${o.id} expired! Stock racks for the next rush order.`);
+            setStatus(`Order #${o.id} expired! Keep maximizing rack storage for the next rush order.`);
           }
         }
 
@@ -2196,25 +2594,46 @@
           }
         }
 
-        // Steady inbound deliveries (no pallet cap!)
+        // Incoming shipment timer & waiting delivery dock queue!
         state.autoDeliveryTimer -= dt;
-        state.timeSinceLastDelivery += dt;
-        const shouldDeliver = state.autoDeliveryTimer <= 0 ||
-          (getBoxesOnPallet().length === 0 && state.timeSinceLastDelivery >= EMPTY_PALLET_MIN_WAIT);
-        if (shouldDeliver) {
-          const n = spawnInboundDelivery(2);
+        if (state.autoDeliveryTimer <= 0) {
+          triggerIncomingTruck(false);
           state.autoDeliveryTimer = AUTO_DELIVERY_INTERVAL;
-          if (n > 0) {
-            sfx.truck();
-            addFloater(state.pallet.x, getPalletDeckY() - 90, `+${n} BOXES`, '#60a5fa');
-            setStatus(`Inbound delivery: +${n} boxes stacked onto Inbound.`);
-          }
         }
 
-        // Player / Equipment Movement with real acceleration & braking!
+        if (state.waitingDeliveries > 0) {
+          if (!isInboundDockBlocked()) {
+            // Dock cleared! Immediately unload one waiting truck!
+            state.waitingDeliveries -= 1;
+            state.dockWaitTick = 0;
+            const count = randInt(2, 3);
+            spawnInboundPalletShipment(count);
+            sfx.truck();
+            addFloater(INBOUND_PALLET_X, FLOOR_Y - 105, `UNLOADED (${count} boxes)!`, '#4ade80');
+            setStatus(state.waitingDeliveries > 0
+              ? `Unloaded waiting truck! ${state.waitingDeliveries} more still waiting — clear Inbound!`
+              : 'Waiting truck unloaded cleanly — dock wait fees stopped!');
+          } else {
+            // Still blocked! Charge dock detention fee every 3 seconds
+            state.dockWaitTick += dt;
+            if (state.dockWaitTick >= DOCK_WAIT_TICK_SECONDS) {
+              state.dockWaitTick -= DOCK_WAIT_TICK_SECONDS;
+              const fee = DOCK_WAIT_FEE_PER_TRUCK * state.waitingDeliveries;
+              const deducted = Math.min(state.cash, fee);
+              state.cash -= deducted;
+              state.shiftDockFees += fee;
+              sfx.dockWarn();
+              addFloater(INBOUND_PALLET_X, FLOOR_Y - 132, `-$${fee} DOCK WAIT`, '#f87171');
+            }
+          }
+        } else {
+          state.dockWaitTick = 0;
+        }
+
+        // Movement with real acceleration & braking
         const p = state.player;
         const prevJackVx = state.palletJack.vx;
-        const prevPalletVx = state.pallet.vx;
+        const prevForkVx = f.vx;
 
         if (p.hasTarget) {
           const dx = p.targetX - p.x;
@@ -2231,8 +2650,7 @@
           } else {
             p.facing = dx > 0 ? 1 : -1;
             const maxSpd = getCurrentMaxSpeed();
-            // Smooth acceleration when hauling with Pallet Jack (Slow = gentle 240, Fast = snappy 860!)
-            if (p.usingJack) {
+            if (p.usingJack || (p.drivingForklift && f.carriedPallet)) {
               const accelRate = state.haulPace === 'slow' ? 240 : 860;
               const desiredVx = Math.sign(dx) * Math.min(maxSpd, Math.abs(dx) * 4.5);
               const dv = desiredVx - p.vx;
@@ -2250,57 +2668,82 @@
             }
           }
         } else {
-          // Smooth braking when stopping
-          const brakeRate = p.usingJack ? (state.haulPace === 'slow' ? 280 : 920) : 1800;
+          const brakeRate = (p.usingJack || (p.drivingForklift && f.carriedPallet))
+            ? (state.haulPace === 'slow' ? 280 : 920)
+            : 1800;
           if (Math.abs(p.vx) <= brakeRate * dt) p.vx = 0;
           else p.vx -= Math.sign(p.vx) * brakeRate * dt;
           p.x += p.vx * dt;
         }
         p.x = clamp(p.x, getEffectiveMinX(), getEffectiveMaxX());
 
-        // Sync equipment positions & compute real acceleration ax for balance physics!
+        // Sync Forklift
         if (p.drivingForklift) {
+          const oldFx = f.x;
           f.x = p.x;
-          syncForkliftBox();
-        } else if (p.carryingPallet) {
-          state.pallet.x = clamp(p.x + p.facing * 50, 94, WORLD_W - 94);
-          state.pallet.y = p.y - 6;
-          state.pallet.vx = p.vx;
-          state.pallet.ax = 0;
+          f.vx = (f.x - oldFx) / Math.max(dt, 0.001);
+          f.ax = (f.vx - prevForkVx) / Math.max(dt, 0.001);
+          syncForkliftLoad();
+        } else {
+          f.vx = 0;
+          f.ax = 0;
+        }
+
+        // Sync Empty Pallet in hands / Held box
+        if (p.carriedPallet) {
+          p.carriedPallet.x = clamp(p.x + p.facing * 46, 68, WORLD_W - 68);
+          p.carriedPallet.y = p.y - 6;
+          p.carriedPallet.vx = p.vx;
+          p.carriedPallet.ax = 0;
         } else if (p.heldBox) {
-          p.heldBox.x = p.x + p.facing * 36;
+          p.heldBox.x = p.x + p.facing * 34;
           p.heldBox.y = p.y - 12 + (p.hasTarget ? Math.sin(p.walkPhase * 2) * 2 : 0);
         }
 
+        // Sync Pallet Jack & its carried pallet
         if (p.usingJack) {
           const oldJx = state.palletJack.x;
-          state.palletJack.x = clamp(p.x + p.jackAttachSide * state.palletJack.followOffset, 92, WORLD_W - 92);
+          state.palletJack.x = clamp(p.x + p.jackAttachSide * state.palletJack.followOffset, 74, WORLD_W - 74);
           state.palletJack.vx = (state.palletJack.x - oldJx) / Math.max(dt, 0.001);
           state.palletJack.ax = (state.palletJack.vx - prevJackVx) / Math.max(dt, 0.001);
 
-          if (state.pallet.onJack) {
-            const oldPx = state.pallet.x;
-            state.pallet.x = state.palletJack.x;
-            state.pallet.y = FLOOR_Y - PALLET_H * 0.5 - state.pallet.liftY;
-            state.pallet.vx = (state.pallet.x - oldPx) / Math.max(dt, 0.001);
-            state.pallet.ax = (state.pallet.vx - prevPalletVx) / Math.max(dt, 0.001);
-          } else {
-            state.pallet.vx = 0;
-            state.pallet.ax = 0;
+          const jpl = state.palletJack.carriedPallet;
+          if (jpl) {
+            const oldPx = jpl.x;
+            const prevPvx = jpl.vx;
+            jpl.x = state.palletJack.x;
+            jpl.y = FLOOR_Y - PALLET_H * 0.5 - jpl.liftY;
+            jpl.vx = (jpl.x - oldPx) / Math.max(dt, 0.001);
+            jpl.ax = (jpl.vx - prevPvx) / Math.max(dt, 0.001);
           }
         } else {
           state.palletJack.vx = 0;
           state.palletJack.ax = 0;
-          if (!p.carryingPallet) {
-            state.pallet.vx = 0;
-            state.pallet.ax = 0;
-            state.pallet.y = FLOOR_Y - PALLET_H * 0.5 - state.pallet.liftY;
-          }
         }
 
-        // Run real 2D center-of-mass & inertial toppling physics on Pallet & Pallet Jack!
-        updateCarrierPhysics('PALLET', dt);
-        updateCarrierPhysics('JACK', dt);
+        // Zero velocities on stationary floor/shelf pallets, then run 2D stack physics on ALL pallets & jack!
+        for (const pl of state.pallets) {
+          if (pl.location === 'FLOOR' || pl.location === 'SHELF') {
+            pl.vx = 0;
+            pl.ax = 0;
+          }
+          updateStackPhysics(
+            pl,
+            getBoxesOnPallet(pl),
+            getPalletDeckY(pl),
+            PALLET_W * 0.5,
+            pl.location === 'SHELF',
+            dt
+          );
+        }
+        updateStackPhysics(
+          state.palletJack,
+          getBoxesOnJackDirect(),
+          getJackDeckY(),
+          JACK_FORK_W * 0.5,
+          false,
+          dt
+        );
 
         // Smooth camera follow on narrow screens
         if (state.viewW < WORLD_W) {
@@ -2329,10 +2772,10 @@
           mutedText: '#475569',
           shelfFrame: '#64748b',
           shelfDeck: '#475569',
-          slotEmpty: 'rgba(37, 99, 235, 0.14)',
-          slotEmptyHighlight: 'rgba(37, 99, 235, 0.30)',
+          slotEmpty: 'rgba(37, 99, 235, 0.12)',
+          slotEmptyHighlight: 'rgba(37, 99, 235, 0.26)',
           slotBorder: 'rgba(37, 99, 235, 0.45)',
-          slotForkliftBg: 'rgba(245, 158, 11, 0.18)',
+          slotForkliftBg: 'rgba(245, 158, 11, 0.16)',
           slotForkliftBorder: 'rgba(217, 119, 6, 0.70)',
           inboundBg: 'rgba(37, 99, 235, 0.08)',
           inboundTitle: '#1d4ed8',
@@ -2352,10 +2795,10 @@
           mutedText: '#94a3b8',
           shelfFrame: '#4a5568',
           shelfDeck: '#64748b',
-          slotEmpty: 'rgba(56, 189, 248, 0.14)',
-          slotEmptyHighlight: 'rgba(56, 189, 248, 0.30)',
+          slotEmpty: 'rgba(56, 189, 248, 0.12)',
+          slotEmptyHighlight: 'rgba(56, 189, 248, 0.26)',
           slotBorder: 'rgba(96, 165, 250, 0.45)',
-          slotForkliftBg: 'rgba(245, 158, 11, 0.16)',
+          slotForkliftBg: 'rgba(245, 158, 11, 0.15)',
           slotForkliftBorder: 'rgba(251, 191, 36, 0.65)',
           inboundBg: 'rgba(59, 130, 246, 0.14)',
           inboundTitle: '#93c5fd',
@@ -2401,14 +2844,40 @@
         ctx.fillStyle = pal.floorLine;
         ctx.fillRect(0, FLOOR_Y, WORLD_W, 4);
 
-        // Inbound Dock Zone
-        ctx.fillStyle = pal.inboundBg;
+        // Inbound Dock Zone (turns urgent red tint when deliveries are waiting!)
+        const hasWait = state.waitingDeliveries > 0;
+        ctx.fillStyle = hasWait ? 'rgba(239, 68, 68, 0.18)' : pal.inboundBg;
         drawRoundRect(INBOUND_ZONE.x, INBOUND_ZONE.y, INBOUND_ZONE.w, INBOUND_ZONE.h, 10);
         ctx.fill();
-        ctx.fillStyle = pal.inboundTitle;
+        if (hasWait) {
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.75)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.fillStyle = hasWait ? '#f87171' : pal.inboundTitle;
         ctx.font = 'bold 14px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('INBOUND DOCK', INBOUND_ZONE.x + INBOUND_ZONE.w * 0.5, INBOUND_ZONE.y + 24);
+
+        // Next truck countdown or pulsing DELIVERY WAITING banner!
+        if (hasWait) {
+          const pulse = 0.72 + Math.sin(state.clockPulse * 7) * 0.28;
+          ctx.save();
+          ctx.globalAlpha = pulse;
+          ctx.fillStyle = '#dc2626';
+          drawRoundRect(INBOUND_ZONE.x + 12, INBOUND_ZONE.y + 34, INBOUND_ZONE.w - 24, 40, 8);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 12px system-ui, sans-serif';
+          ctx.fillText(`DELIVERY WAITING (${state.waitingDeliveries})!`, INBOUND_ZONE.x + INBOUND_ZONE.w * 0.5, INBOUND_ZONE.y + 51);
+          ctx.font = 'bold 10.5px monospace';
+          ctx.fillText(`Clear dock! -$${DOCK_WAIT_FEE_PER_TRUCK * state.waitingDeliveries}/3s`, INBOUND_ZONE.x + INBOUND_ZONE.w * 0.5, INBOUND_ZONE.y + 66);
+          ctx.restore();
+        } else {
+          ctx.fillStyle = pal.mutedText;
+          ctx.font = '11px monospace';
+          ctx.fillText(`Next truck: ${Math.ceil(state.autoDeliveryTimer)}s`, INBOUND_ZONE.x + INBOUND_ZONE.w * 0.5, INBOUND_ZONE.y + 42);
+        }
 
         // Upgradeable Storage Rack
         drawStorageRack(pal);
@@ -2417,12 +2886,12 @@
         drawInvoiceBoard(pal);
 
         // Outbound Lane
-        const carrying = Boolean(getActiveCarriedBox());
+        const carryingBox = Boolean(getActiveCarriedBox());
         const flashAlpha = state.outboundFlash > 0 ? (state.outboundFlash / 0.55) * 0.35 : 0;
         ctx.fillStyle = flashAlpha > 0 ? `rgba(52, 211, 153, ${0.18 + flashAlpha})` : pal.outboundBg;
         drawRoundRect(OUTBOUND_ZONE.x, OUTBOUND_ZONE.y, OUTBOUND_ZONE.w, OUTBOUND_ZONE.h, 10);
         ctx.fill();
-        if (carrying) {
+        if (carryingBox) {
           ctx.strokeStyle = 'rgba(52, 211, 153, 0.60)';
           ctx.lineWidth = 2;
           ctx.stroke();
@@ -2439,7 +2908,7 @@
           if (!state.outboundBoxes[idx]) {
             ctx.strokeStyle = 'rgba(52, 211, 153, 0.25)';
             ctx.lineWidth = 1.5;
-            drawRoundRect(s.x - 31, s.y - 23, 62, 46, 5);
+            drawRoundRect(s.x - 28, s.y - 22, 56, 44, 5);
             ctx.stroke();
           }
         });
@@ -2451,26 +2920,31 @@
           ctx.fill();
         }
 
-        // Pallet Jack (drawn behind pallet when underneath it)
+        // Pallet Jack
         drawPalletJack(pal);
 
-        // Movable Wooden Pallet (with live balance indicator!)
-        drawPallet(pal);
-
-        // Non-carried boxes
-        const activeCarried = getActiveCarriedBox();
-        for (const b of state.boxes) {
-          if (b !== activeCarried) drawBox(b);
+        // All non-forklift pallets (floor, jack, shelved, carried)
+        for (const pl of state.pallets) {
+          if (pl.location !== 'FORKLIFT') drawPallet(pl, pal);
         }
 
-        // Forklift (if owned)
-        if (state.ownsForklift) drawForklift(pal);
+        // Forklift (plus its carried pallet if any)
+        if (state.ownsForklift) {
+          drawForklift(pal);
+          if (state.forklift.carriedPallet) drawPallet(state.forklift.carriedPallet, pal);
+        }
+
+        // All boxes (non-carried first)
+        const activeCarriedBox = getActiveCarriedBox();
+        for (const b of state.boxes) {
+          if (b !== activeCarriedBox) drawBox(b);
+        }
 
         // Worker
         if (!state.player.drivingForklift) drawPlayer(pal);
 
         // Active carried box on top
-        if (activeCarried) drawBox(activeCarried);
+        if (activeCarriedBox) drawBox(activeCarriedBox);
 
         // Overhead Pick-Order Bubble
         drawOverheadPickBubble(pal);
@@ -2479,7 +2953,7 @@
         for (const fl of state.floaters) {
           ctx.save();
           ctx.globalAlpha = clamp(fl.life / fl.maxLife, 0, 1);
-          ctx.font = 'bold 15px system-ui, sans-serif';
+          ctx.font = 'bold 14px system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.lineWidth = 3;
           ctx.strokeStyle = 'rgba(0,0,0,0.75)';
@@ -2491,88 +2965,107 @@
 
         ctx.restore();
 
-        // Mobile off-screen cue for rush invoices
-        if (state.viewW < WORLD_W && !getActiveOrder() && state.orders.length > 0) {
-          const boardScreenX = (INVOICE_BOARD.x - state.camX) * state.viewScale + state.viewOffsetX;
-          if (boardScreenX > rect.width - 20) {
-            const pulse = 0.75 + Math.sin(state.clockPulse * 5) * 0.25;
-            ctx.save();
-            ctx.globalAlpha = pulse;
-            ctx.fillStyle = '#2563eb';
-            drawRoundRect(rect.width - 118, 16, 108, 28, 14);
-            ctx.fill();
-            ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 12px system-ui, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText(`Invoices (${state.orders.length}) →`, rect.width - 64, 34);
-            ctx.restore();
+        // Off-screen indicators on narrow phone screens
+        if (state.viewW < WORLD_W) {
+          // Left alert if a delivery is waiting off-screen in Inbound!
+          if (state.waitingDeliveries > 0) {
+            const inboundRightScreen = (INBOUND_ZONE.x + INBOUND_ZONE.w - state.camX) * state.viewScale + state.viewOffsetX;
+            if (inboundRightScreen < 30) {
+              const pulse = 0.72 + Math.sin(state.clockPulse * 7) * 0.28;
+              ctx.save();
+              ctx.globalAlpha = pulse;
+              ctx.fillStyle = '#dc2626';
+              drawRoundRect(10, 16, 136, 28, 14);
+              ctx.fill();
+              ctx.fillStyle = '#ffffff';
+              ctx.font = 'bold 11.5px system-ui, sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillText(`← Delivery Waiting (${state.waitingDeliveries})`, 78, 34);
+              ctx.restore();
+            }
+          }
+          // Right alert for unassigned rush invoices
+          if (!getActiveOrder() && state.orders.length > 0) {
+            const boardScreenX = (INVOICE_BOARD.x - state.camX) * state.viewScale + state.viewOffsetX;
+            if (boardScreenX > rect.width - 20) {
+              const pulse = 0.75 + Math.sin(state.clockPulse * 5) * 0.25;
+              ctx.save();
+              ctx.globalAlpha = pulse;
+              ctx.fillStyle = '#2563eb';
+              drawRoundRect(rect.width - 118, 16, 108, 28, 14);
+              ctx.fill();
+              ctx.fillStyle = '#ffffff';
+              ctx.font = 'bold 12px system-ui, sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillText(`Invoices (${state.orders.length}) →`, rect.width - 64, 34);
+              ctx.restore();
+            }
           }
         }
       }
 
       function drawBalanceMeter(cx, cy, offset, maxTilt) {
-        const barW = 76;
+        const barW = 66;
         ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-        drawRoundRect(cx - barW * 0.5, cy - 4, barW, 8, 4);
+        drawRoundRect(cx - barW * 0.5, cy - 3.5, barW, 7, 3.5);
         ctx.fill();
-        // Center tick
         ctx.fillStyle = 'rgba(255,255,255,0.35)';
-        ctx.fillRect(cx - 1, cy - 4, 2, 8);
-        // Dot color by stability
+        ctx.fillRect(cx - 1, cy - 3.5, 2, 7);
         const danger = Math.max(Math.abs(offset), maxTilt / 0.34);
         ctx.fillStyle = danger > 0.72 ? '#ef4444' : (danger > 0.42 ? '#fbbf24' : '#22c55e');
-        const dotX = cx + clamp(offset, -1, 1) * (barW * 0.5 - 5);
+        const dotX = cx + clamp(offset, -1, 1) * (barW * 0.5 - 4);
         ctx.beginPath();
-        ctx.arc(dotX, cy, 4.5, 0, Math.PI * 2);
+        ctx.arc(dotX, cy, 3.8, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      function drawPallet(pal) {
-        const pl = state.pallet;
-        const boxes = getBoxesOnPallet();
+      function drawPallet(pl, pal) {
+        const boxes = getBoxesOnPallet(pl);
         const isEmpty = boxes.length === 0;
-        const carrying = Boolean(getActiveCarriedBox());
+        const carryingBox = Boolean(getActiveCarriedBox());
+        const env = getPalletEnvelope(pl);
 
         ctx.save();
         ctx.translate(pl.x, pl.y);
 
-        // Subtle drop-guide glow above pallet when player holds a box
-        if (carrying && !state.player.carryingPallet) {
-          ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+        // Drop guide above pallet when holding a box
+        if (carryingBox && pl.location !== 'CARRIED' && pl.location !== 'FORKLIFT') {
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
           ctx.lineWidth = 1.5;
           ctx.setLineDash([4, 4]);
-          drawRoundRect(-PALLET_W * 0.5, -PALLET_H * 0.5 - 48, PALLET_W, 48, 6);
+          drawRoundRect(-PALLET_W * 0.5, -PALLET_H * 0.5 - 44, PALLET_W, 44, 5);
           ctx.stroke();
           ctx.setLineDash([]);
         }
 
-        // Top wooden slats
-        ctx.fillStyle = state.player.carryingPallet ? '#b47b3e' : '#8b5a2b';
-        drawRoundRect(-PALLET_W * 0.5, -PALLET_H * 0.5, PALLET_W, 9, 2);
+        // Top wooden deck
+        ctx.fillStyle = pl.location === 'CARRIED' ? '#b47b3e' : '#8b5a2b';
+        drawRoundRect(-PALLET_W * 0.5, -PALLET_H * 0.5, PALLET_W, 7, 2);
         ctx.fill();
 
-        // Bottom blocks (space between blocks for Pallet Jack forks!)
+        // Bottom runner blocks
         ctx.fillStyle = '#5c3a1b';
-        ctx.fillRect(-PALLET_W * 0.5 + 8, 0, 18, PALLET_H * 0.5);
-        ctx.fillRect(-9, 0, 18, PALLET_H * 0.5);
-        ctx.fillRect(PALLET_W * 0.5 - 26, 0, 18, PALLET_H * 0.5);
+        ctx.fillRect(-PALLET_W * 0.5 + 6, 0, 14, PALLET_H * 0.5);
+        ctx.fillRect(-7, 0, 14, PALLET_H * 0.5);
+        ctx.fillRect(PALLET_W * 0.5 - 20, 0, 14, PALLET_H * 0.5);
 
-        // Label / balance gauge underneath
-        if (!state.player.carryingPallet) {
+        // Balance gauge & height readout (for non-shelved, non-carried pallets)
+        if (pl.location === 'FLOOR' || pl.location === 'JACK' || pl.location === 'FORKLIFT') {
           if (!isEmpty) {
-            drawBalanceMeter(0, PALLET_H * 0.5 + 10, pl.balanceOffset, pl.maxTilt);
-            ctx.fillStyle = pal.text;
-            ctx.font = 'bold 10.5px monospace';
+            drawBalanceMeter(0, PALLET_H * 0.5 + 8, pl.balanceOffset, pl.maxTilt);
+            const tooTallStd = env.totalHeight > RACK_TIER_CLEAR_H[0];
+            ctx.fillStyle = tooTallStd ? '#fbbf24' : pal.text;
+            ctx.font = 'bold 10px monospace';
             ctx.textAlign = 'center';
             ctx.fillText(
-              `Pallet (${boxes.length} · ${getPalletTotalWeight()}kg)${pl.onJack ? ' [ON JACK]' : ''}`,
-              0, PALLET_H * 0.5 + 28
+              `P#${pl.id} ${env.boxCount}bx · ${env.totalHeight}px${tooTallStd ? ' (T3)' : ''}`,
+              0, PALLET_H * 0.5 + 24
             );
-          } else {
+          } else if (pl.location === 'FLOOR') {
             ctx.fillStyle = pal.mutedText;
-            ctx.font = 'bold 10.5px system-ui, sans-serif';
+            ctx.font = 'bold 10px system-ui, sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText('Empty Pallet (Tap to move)', 0, PALLET_H * 0.5 + 16);
+            ctx.fillText('Empty Pallet', 0, PALLET_H * 0.5 + 14);
           }
         }
         ctx.restore();
@@ -2581,67 +3074,55 @@
       function drawPalletJack(pal) {
         const j = state.palletJack;
         const active = state.player.usingJack;
-        const directBoxes = getBoxesOnJack();
+        const directBoxes = getBoxesOnJackDirect();
 
         ctx.save();
         ctx.translate(j.x, j.y);
 
-        // Steering handle & hydraulic pump column (positioned on player's side)
         const handleSide = -state.player.jackAttachSide;
-        const hx = handleSide * 58;
+        const hx = handleSide * 52;
 
         ctx.fillStyle = active ? '#38bdf8' : '#ea580c';
-        // Low-profile steel forks
-        drawRoundRect(-JACK_FORK_W * 0.5, -2, JACK_FORK_W, 8, 2);
+        drawRoundRect(-JACK_FORK_W * 0.5, -2, JACK_FORK_W, 7, 2);
         ctx.fill();
 
-        // Hydraulic pump housing
         ctx.fillStyle = active ? '#0284c7' : '#c2410c';
-        drawRoundRect(hx - 8, -28, 16, 30, 3);
+        drawRoundRect(hx - 7, -26, 14, 28, 3);
         ctx.fill();
 
-        // Angled tiller pull-handle
         ctx.strokeStyle = active ? '#7dd3fc' : '#94a3b8';
-        ctx.lineWidth = 4;
+        ctx.lineWidth = 3.5;
         ctx.beginPath();
-        ctx.moveTo(hx, -24);
-        ctx.lineTo(hx + handleSide * 10, -56);
+        ctx.moveTo(hx, -22);
+        ctx.lineTo(hx + handleSide * 9, -52);
         ctx.stroke();
-        // Loop grip
         ctx.fillStyle = '#1e293b';
-        drawRoundRect(hx + handleSide * 10 - 9, -62, 18, 8, 3);
+        drawRoundRect(hx + handleSide * 9 - 8, -58, 16, 7, 3);
         ctx.fill();
 
-        // Load rollers & steer wheel
-        [-46, 46].forEach(wx => {
+        [-40, 40].forEach(wx => {
           ctx.save();
-          ctx.translate(wx, 8);
+          ctx.translate(wx, 7);
           ctx.rotate(j.wheelAngle);
           ctx.fillStyle = '#0f172a';
           ctx.beginPath();
-          ctx.arc(0, 0, 6, 0, Math.PI * 2);
+          ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = '#94a3b8';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.moveTo(-4, 0);
-          ctx.lineTo(4, 0);
+          ctx.moveTo(-3.5, 0);
+          ctx.lineTo(3.5, 0);
           ctx.stroke();
           ctx.restore();
         });
 
-        // Balance gauge if boxes sit directly on Pallet Jack (no pallet)
-        if (!state.pallet.onJack) {
-          if (directBoxes.length > 0) {
-            drawBalanceMeter(0, 22, j.balanceOffset, j.maxTilt);
-          }
+        if (!j.carriedPallet) {
+          if (directBoxes.length > 0) drawBalanceMeter(0, 19, j.balanceOffset, j.maxTilt);
           ctx.fillStyle = active ? '#38bdf8' : pal.mutedText;
-          ctx.font = 'bold 10.5px system-ui, sans-serif';
+          ctx.font = 'bold 10px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(
-            active ? 'Pallet Jack [ACTIVE]' : 'Pallet Jack (Tap)',
-            0, directBoxes.length > 0 ? 38 : 26
-          );
+          ctx.fillText(active ? 'Jack [ACTIVE]' : 'Pallet Jack', 0, directBoxes.length > 0 ? 33 : 23);
         }
         ctx.restore();
       }
@@ -2649,52 +3130,83 @@
       function drawStorageRack(pal) {
         const tiers = getRackTierCount();
         const cols = getRackColumnCount();
-        const halfW = cols === 2 ? 92 : 132;
-        const rackTopY = RACK_TIER_DECK_YS[tiers - 1] - 66;
+        const halfW = cols === 2 ? 134 : 196;
+        const topClear = RACK_TIER_CLEAR_H[tiers - 1];
+        const rackTopY = RACK_TIER_DECK_YS[tiers - 1] - topClear - 10;
         const rackH = FLOOR_Y - rackTopY;
 
+        // Steel uprights & top header beam
         ctx.fillStyle = pal.shelfFrame;
         ctx.fillRect(SHELF_X - halfW, rackTopY, 10, rackH);
         ctx.fillRect(SHELF_X + halfW - 10, rackTopY, 10, rackH);
         ctx.fillRect(SHELF_X - halfW, rackTopY, halfW * 2, 10);
 
+        // Horizontal tier decks
         for (let t = 0; t < tiers; t++) {
           const deckY = RACK_TIER_DECK_YS[t];
           ctx.fillStyle = t === 2 ? '#d97706' : pal.shelfDeck;
           ctx.fillRect(SHELF_X - halfW, deckY, halfW * 2, 10);
         }
 
+        // Rack title
         ctx.fillStyle = pal.text;
         ctx.font = 'bold 13px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(`STORAGE RACK Lv.${state.rackLevel} (${countShelvedBoxes()}/${getUnlockedRackSlotCount()})`, SHELF_X, rackTopY - 8);
+        ctx.fillText(
+          `PALLET RACK Lv.${state.rackLevel} (${countOccupiedRackBays()}/${getUnlockedRackSlotCount()} bays · ${countShelvedBoxes()} boxes)`,
+          SHELF_X,
+          rackTopY - 8
+        );
 
-        const carrying = Boolean(getActiveCarriedBox());
-        const inForklift = state.player.drivingForklift;
+        const carryingAny = Boolean(getActiveCarriedBox() || getActiveCarriedPallet());
+        const carriedPl = getActiveCarriedPallet();
         const count = getUnlockedRackSlotCount();
 
         for (let i = 0; i < count; i++) {
-          const pos = getRackSlotPosition(i);
-          const empty = state.shelfBoxes[i] === null;
-          const needsFork = pos.requiresForklift;
+          const b = getRackSlotBounds(i);
+          const occ = state.shelfSlots[i];
+          const empty = occ === null;
+          const isTier3 = b.tier === 3;
 
-          ctx.fillStyle = needsFork
-            ? (empty ? pal.slotForkliftBg : 'rgba(245,158,11,0.08)')
-            : (empty ? (carrying ? pal.slotEmptyHighlight : pal.slotEmpty) : 'rgba(100,116,139,0.10)');
-          drawRoundRect(pos.x - SLOT_W * 0.5, pos.y - SLOT_H * 0.5, SLOT_W, SLOT_H, 6);
+          // Check if currently carried pallet fits this bay (show green vs red fit hint!)
+          let fitOk = true;
+          if (empty && carriedPl) {
+            fitOk = checkPalletFitsSlot(carriedPl, i).ok &&
+              !(state.player.usingJack && b.requiresForkliftForPallet);
+          }
+
+          if (empty) {
+            if (carriedPl) {
+              ctx.fillStyle = fitOk ? 'rgba(34, 197, 94, 0.16)' : 'rgba(239, 68, 68, 0.14)';
+            } else if (isTier3) {
+              ctx.fillStyle = pal.slotForkliftBg;
+            } else {
+              ctx.fillStyle = carryingAny ? pal.slotEmptyHighlight : pal.slotEmpty;
+            }
+          } else {
+            ctx.fillStyle = 'rgba(100,116,139,0.08)';
+          }
+
+          drawRoundRect(b.cx - b.clearW * 0.5, b.topY + 4, b.clearW, b.clearH - 4, 6);
           ctx.fill();
 
-          if (empty && (carrying || needsFork)) {
-            ctx.strokeStyle = needsFork ? pal.slotForkliftBorder : pal.slotBorder;
-            ctx.lineWidth = (carrying && (!needsFork || inForklift)) ? 2 : 1.5;
+          if (empty && (carryingAny || isTier3)) {
+            ctx.strokeStyle = carriedPl
+              ? (fitOk ? '#22c55e' : '#ef4444')
+              : (isTier3 ? pal.slotForkliftBorder : pal.slotBorder);
+            ctx.lineWidth = carryingAny ? 2 : 1.25;
             ctx.stroke();
           }
 
-          if (empty && needsFork) {
-            ctx.fillStyle = '#f59e0b';
-            ctx.font = 'bold 10px system-ui, sans-serif';
+          // Helpful bay clearance & requirement label inside empty bays
+          if (empty) {
             ctx.textAlign = 'center';
-            ctx.fillText('FORKLIFT', pos.x, pos.y + 4);
+            ctx.font = 'bold 10px system-ui, sans-serif';
+            ctx.fillStyle = isTier3 ? '#f59e0b' : pal.mutedText;
+            const roleTxt = b.tier === 1
+              ? `T1 · Max ${b.clearH}px`
+              : (b.tier === 2 ? `T2 · Max ${b.clearH}px (Lift)` : `T3 FORKLIFT · ${b.clearH}px`);
+            ctx.fillText(roleTxt, b.cx, b.topY + 18);
           }
         }
       }
@@ -2716,12 +3228,12 @@
           ctx.fillStyle = '#fbbf24';
           ctx.font = 'bold 11px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('Tap forklift: hop out', 0, 44);
+          ctx.fillText('Tap forklift: hop out', 0, 42);
         } else {
           ctx.fillStyle = pal.mutedText;
           ctx.font = 'bold 11px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('Forklift (Tap)', 0, 40);
+          ctx.fillText('Forklift (Tap)', 0, 38);
         }
 
         ctx.scale(f.facing, 1);
@@ -2735,7 +3247,7 @@
         const forkY = 12 - f.forkHeight;
         ctx.fillStyle = '#cbd5e1';
         ctx.fillRect(28, forkY - 26, 6, 30);
-        ctx.fillRect(28, forkY, 44, 6);
+        ctx.fillRect(28, forkY, 54, 6);
 
         ctx.fillStyle = active ? '#f59e0b' : '#d97706';
         drawRoundRect(-44, -22, 68, 34, 6);
@@ -2817,7 +3329,7 @@
         if (state.orders.length === 0) {
           ctx.fillStyle = pal.mutedText;
           ctx.font = '11px system-ui, sans-serif';
-          ctx.fillText('Stock up your racks!', INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 66);
+          ctx.fillText('Rack pallets now!', INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 66);
           ctx.fillText('Rush order incoming...', INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 84);
         }
 
@@ -2850,7 +3362,7 @@
           ctx.fill();
 
           ctx.fillStyle = '#15803d';
-          ctx.font = 'bold 12px system-ui, sans-serif';
+          ctx.font = 'bold 11.5px system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText(`+$${o.payout}`, 0, -INVOICE_H * 0.5 + 17);
 
@@ -2858,17 +3370,17 @@
           o.items.forEach((it, idx) => {
             const iy = startY + idx * 14;
             ctx.fillStyle = SKUS[it.sku].color;
-            drawRoundRect(-INVOICE_W * 0.5 + 7, iy, 11, 11, 2);
+            drawRoundRect(-INVOICE_W * 0.5 + 6, iy, 11, 11, 2);
             ctx.fill();
 
             if (it.checked) {
               ctx.fillStyle = '#16a34a';
               ctx.font = 'bold 11px system-ui, sans-serif';
               ctx.textAlign = 'left';
-              ctx.fillText('✓', -INVOICE_W * 0.5 + 22, iy + 10);
+              ctx.fillText('✓', -INVOICE_W * 0.5 + 21, iy + 10);
             } else {
               ctx.fillStyle = '#cbd5e1';
-              ctx.fillRect(-INVOICE_W * 0.5 + 22, iy + 4, 22, 3);
+              ctx.fillRect(-INVOICE_W * 0.5 + 21, iy + 4, 21, 3);
             }
           });
 
@@ -2964,7 +3476,7 @@
         const shakeX = b.shakeTimer > 0 ? Math.sin(b.shakeTimer * 55) * 4 : 0;
         const bw = b.w;
         const bh = b.h;
-        const isSmall = bh <= 36;
+        const isSmall = bh <= 32;
         const rot = b.location === 'FALLING' ? b.angle : (b.renderTilt || 0);
 
         ctx.save();
@@ -2978,45 +3490,45 @@
         else if (blocked) ctx.fillStyle = '#ef4444';
         else if (b.isHeavyBonus) ctx.fillStyle = '#fbbf24';
         else ctx.fillStyle = '#0f172a';
-        drawRoundRect(-bw * 0.5, -bh * 0.5, bw, bh, 5);
+        drawRoundRect(-bw * 0.5, -bh * 0.5, bw, bh, 4);
         ctx.fill();
 
         ctx.fillStyle = b.isHeavyBonus ? info.heavyColor : info.color;
-        drawRoundRect(-bw * 0.5 + 3, -bh * 0.5 + 3, bw - 6, bh - 6, 3);
+        drawRoundRect(-bw * 0.5 + 2.5, -bh * 0.5 + 2.5, bw - 5, bh - 5, 2.5);
         ctx.fill();
 
         ctx.fillStyle = 'rgba(255,255,255,0.16)';
-        ctx.fillRect(-bw * 0.5 + 3, -bh * 0.5 + 3, bw - 6, isSmall ? 5 : 7);
+        ctx.fillRect(-bw * 0.5 + 2.5, -bh * 0.5 + 2.5, bw - 5, isSmall ? 4 : 6);
 
         ctx.textAlign = 'center';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2.5;
         ctx.strokeStyle = 'rgba(0,0,0,0.75)';
         ctx.fillStyle = '#ffffff';
         const topTxt = `${info.code}${b.isHeavyBonus ? '★' : ''}`;
-        ctx.font = isSmall ? 'bold 10px system-ui, sans-serif' : 'bold 12px system-ui, sans-serif';
-        ctx.strokeText(topTxt, 0, isSmall ? -2 : -3);
-        ctx.fillText(topTxt, 0, isSmall ? -2 : -3);
+        ctx.font = isSmall ? 'bold 9.5px system-ui, sans-serif' : 'bold 11px system-ui, sans-serif';
+        ctx.strokeText(topTxt, 0, isSmall ? -1.5 : -2);
+        ctx.fillText(topTxt, 0, isSmall ? -1.5 : -2);
 
-        ctx.font = isSmall ? 'bold 9.5px monospace' : 'bold 11px monospace';
+        ctx.font = isSmall ? 'bold 9px monospace' : 'bold 10px monospace';
         const wTxt = `${b.weight}kg`;
-        ctx.strokeText(wTxt, 0, isSmall ? 11 : 14);
-        ctx.fillText(wTxt, 0, isSmall ? 11 : 14);
+        ctx.strokeText(wTxt, 0, isSmall ? 10 : 12);
+        ctx.fillText(wTxt, 0, isSmall ? 10 : 12);
 
         if (blocked) {
-          ctx.fillStyle = 'rgba(0,0,0,0.28)';
-          drawRoundRect(-bw * 0.5 + 3, -bh * 0.5 + 3, bw - 6, bh - 6, 3);
+          ctx.fillStyle = 'rgba(0,0,0,0.25)';
+          drawRoundRect(-bw * 0.5 + 2.5, -bh * 0.5 + 2.5, bw - 5, bh - 5, 2.5);
           ctx.fill();
         }
 
         if (checked) {
-          const r = isSmall ? 8 : 10;
+          const r = isSmall ? 7 : 9;
           ctx.fillStyle = '#16a34a';
           ctx.beginPath();
-          ctx.arc(bw * 0.5 - 5, -bh * 0.5 + 5, r, 0, Math.PI * 2);
+          ctx.arc(bw * 0.5 - 4, -bh * 0.5 + 4, r, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = '#ffffff';
-          ctx.font = isSmall ? 'bold 11px system-ui, sans-serif' : 'bold 13px system-ui, sans-serif';
-          ctx.fillText('✓', bw * 0.5 - 5, -bh * 0.5 + (isSmall ? 9 : 10));
+          ctx.font = isSmall ? 'bold 10px system-ui, sans-serif' : 'bold 12px system-ui, sans-serif';
+          ctx.fillText('✓', bw * 0.5 - 4, -bh * 0.5 + (isSmall ? 8 : 9));
         }
         ctx.restore();
       }
@@ -3029,7 +3541,7 @@
         ctx.save();
         ctx.translate(p.x, p.y);
 
-        if (p.usingJack || p.carryingPallet) {
+        if (p.usingJack || p.carriedPallet) {
           ctx.strokeStyle = '#38bdf8';
           ctx.lineWidth = 2;
           ctx.setLineDash([4, 4]);
@@ -3040,7 +3552,7 @@
           ctx.fillStyle = '#38bdf8';
           ctx.font = 'bold 11px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(p.carryingPallet ? 'Tap me: set pallet' : 'Tap me: release jack', 0, 56);
+          ctx.fillText(p.carriedPallet ? 'Tap me: set pallet' : 'Tap me: release jack', 0, 54);
         }
 
         ctx.fillStyle = '#1e293b';
