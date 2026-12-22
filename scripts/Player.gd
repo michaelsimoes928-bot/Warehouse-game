@@ -7,7 +7,8 @@ signal state_changed
 @export var base_move_speed: float = 260.0
 @export var cart_empty_speed_multiplier: float = 0.82
 @export var cart_max_load_penalty: float = 0.27
-@export var max_carry_weight: float = 25.0
+@export var manual_carry_max_penalty: float = 0.22
+@export var max_carry_weight: float = 24.0
 @export var interact_range: float = 125.0
 @export var arrival_threshold: float = 6.0
 @export var gravity: float = 980.0
@@ -20,6 +21,7 @@ var cart_attach_side: int = 1
 var facing_dir: int = 1
 var target_x: float = 0.0
 var has_move_target: bool = false
+var controls_enabled: bool = true
 
 @onready var hold_point: Marker2D = $HoldPoint
 @onready var facing_rect: ColorRect = $FacingRect
@@ -36,7 +38,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.y = 0.0
 
-	if has_move_target:
+	if controls_enabled and has_move_target:
 		var dx: float = target_x - global_position.x
 		if absf(dx) <= arrival_threshold:
 			velocity.x = 0.0
@@ -62,6 +64,18 @@ func _physics_process(delta: float) -> void:
 		pushed_cart.sync_with_player(global_position.x, cart_attach_side, 84.0, 1196.0)
 
 
+func apply_upgrades(speed_level: int, strength_level: int) -> void:
+	base_move_speed = 260.0 + float(maxi(speed_level - 1, 0)) * 40.0
+	max_carry_weight = 24.0 + float(maxi(strength_level - 1, 0)) * 8.0
+	state_changed.emit()
+
+
+func set_controls_enabled(enabled: bool) -> void:
+	controls_enabled = enabled
+	if not enabled:
+		stop_movement()
+
+
 func get_current_move_speed() -> float:
 	if pushed_cart != null:
 		var load_ratio: float = pushed_cart.get_load_ratio()
@@ -71,10 +85,16 @@ func get_current_move_speed() -> float:
 			cart_empty_speed_multiplier
 		)
 		return base_move_speed * speed_multiplier
+	if held_box != null and max_carry_weight > 0.0:
+		var carry_ratio: float = clampf(held_box.weight / max_carry_weight, 0.0, 1.0)
+		var carry_multiplier: float = clampf(1.0 - carry_ratio * manual_carry_max_penalty, 0.72, 1.0)
+		return base_move_speed * carry_multiplier
 	return base_move_speed
 
 
 func move_to(world_x: float) -> void:
+	if not controls_enabled:
+		return
 	target_x = clampf(world_x, _get_effective_min_x(), _get_effective_max_x())
 	has_move_target = true
 
@@ -98,6 +118,11 @@ func get_held_weight() -> float:
 
 func is_within_interact_range(world_x: float) -> bool:
 	return absf(global_position.x - world_x) <= interact_range
+
+
+func contains_point(world_pos: Vector2) -> bool:
+	var bounds := Rect2(-24.0, -46.0, 48.0, 90.0)
+	return bounds.has_point(world_pos - global_position)
 
 
 func can_pick_up_box(box: WarehouseBox) -> Dictionary:

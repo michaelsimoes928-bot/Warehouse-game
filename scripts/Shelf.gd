@@ -65,6 +65,14 @@ func remove_box(box: WarehouseBox) -> bool:
 	return true
 
 
+func get_stocked_skus() -> Array[WarehouseBox.SkuType]:
+	var result: Array[WarehouseBox.SkuType] = []
+	for box: WarehouseBox in slot_boxes:
+		if box != null:
+			result.append(box.sku)
+	return result
+
+
 func refresh_slot_visuals() -> void:
 	for i: int in range(slots.size()):
 		var highlight: ColorRect = slots[i].get_node_or_null("Highlight") as ColorRect

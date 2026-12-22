@@ -1,18 +1,24 @@
 # Warehouse Logistics Greybox Prototype (Godot 4)
 
-A minimal, playable 2D side-scrolling (left-to-right) warehouse logistics greybox prototype built in **Godot 4** using simple colored shapes (`ColorRect` / `Label`) and modular GDScript.
+A playable 2D side-scrolling (left-to-right) warehouse logistics game built in **Godot 4** using simple colored shapes (`ColorRect` / `Label`) and modular GDScript.
 
-## Core Loop & Mechanics
-- **Point-and-click movement**: Click anywhere on the floor to move the player (`CharacterBody2D`) using `move_and_slide()`.
-- **Inbound pallet stacking rule**: Click a box on the left inbound pallet to pick it up **only** if it is on the top layer (no box stacked directly above it).
-- **Free shelf picking**: Click any box placed on the middle storage shelf to pick it up freely.
-- **Transfer & equipment release**:
-  - Click a box to equip it onto the player's `HoldPoint`.
-  - Click the `PushCart`, any empty `Shelf` slot, or the `Outbound Dock` to transfer the held box.
-  - Click the `PushCart` while empty-handed to push it; click **Release Cart** in the HUD before picking up boxes manually, or **Drop Held Box** to set a box on the floor.
-- **Weight tracking**: Each of the 3 boxes spawns with a randomized weight (`8–22 kg`). The player has a `25 kg` manual carry cap, while the push cart supports up to `45 kg` (3 boxes) and reduces movement speed proportionally while being pushed.
+## Gameplay Loop
+- **Color-Coded SKU Boxes**: `RED` (Tools), `BLU` (Tech), `GRN` (Food), and `GLD` (Parts) boxes arrive on the 2×3 **Inbound Pallet** on the left (automatically and via **Call Delivery**).
+- **Live Outbound Orders**: Up to 3 timed shipping orders appear at the top of the screen. Deliver matching SKU boxes to the **Outbound Dock** on the right to earn cash, score, and speed bonuses.
+- **Storage Shelf Organization**: Dig through inbound stacks (top-layer picking rule) and organize extra boxes onto the middle **Storage Shelf** for a `+$5` organization bonus and free 1-click retrieval later.
+- **Shifts & Upgrade Shop**: Each shift lasts 90+ seconds. Between shifts, spend earned cash on:
+  - **Work Boots** (Walk Speed `+40 px/s` per level)
+  - **Lifting Belt** (Carry Cap `+8 kg` per level & unlocks high-value `★` Heavy Bonus Crates)
+  - **Heavy-Duty Cart** (`+15 kg` & `+1` box slot per level, up to 6 stacked boxes)
 
-## How to Run
+## Controls
+- **Click floor**: Walk left/right (`move_and_slide()`).
+- **Click your character (or the cart empty-handed)**: Toggle grabbing/releasing the **PushCart**.
+- **Click top inbound box / any shelf or cart box**: Pick up onto your hold point (release cart first).
+- **Click PushCart / Shelf Slot / Outbound Dock while holding a box**: Load, shelve, or ship the box.
+- **Drop Held Box / Call Delivery**: Available in the top bar.
+
+## How to Run / Update
 1. Install **Godot 4** (4.2+ / 4.3+ recommended, Standard edition).
-2. Open the Godot Project Manager, click **Import**, and select `project.godot`.
-3. Press **F5** (or click the Play button) to run `res://scenes/Main.tscn`.
+2. Clone the repo (`git clone https://github.com/michaelsimoes928-bot/Warehouse-game.git`) or pull updates (`git pull`).
+3. Open `project.godot` in Godot 4 and press **F5**.

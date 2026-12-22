@@ -6,13 +6,16 @@ signal contents_changed
 const SLOT_OFFSETS: Array[Vector2] = [
 	Vector2(-34.0, -36.0),
 	Vector2(34.0, -36.0),
-	Vector2(0.0, -84.0),
+	Vector2(-34.0, -84.0),
+	Vector2(34.0, -84.0),
+	Vector2(-34.0, -132.0),
+	Vector2(34.0, -132.0),
 ]
 
 @export var max_weight: float = 45.0
 @export var max_boxes: int = 3
 @export var player_follow_offset_x: float = 92.0
-@export var cart_bounds: Rect2 = Rect2(-78.0, -108.0, 156.0, 128.0)
+@export var cart_bounds: Rect2 = Rect2(-78.0, -156.0, 156.0, 176.0)
 
 var boxes: Array[WarehouseBox] = []
 var is_attached: bool = false
@@ -24,6 +27,14 @@ var is_attached: bool = false
 
 func _ready() -> void:
 	_update_visuals()
+
+
+func apply_upgrade(cart_level: int) -> void:
+	var extra_levels: int = maxi(cart_level - 1, 0)
+	max_weight = 45.0 + float(extra_levels) * 15.0
+	max_boxes = mini(3 + extra_levels, SLOT_OFFSETS.size())
+	_update_visuals()
+	contents_changed.emit()
 
 
 func get_total_weight() -> float:
@@ -105,4 +116,10 @@ func _update_visuals() -> void:
 		handle_rect.color = Color(0.45, 0.90, 0.95, 1.0) if is_attached else Color(0.68, 0.72, 0.78, 1.0)
 	if cart_label != null:
 		var state_suffix: String = " [PUSHING]" if is_attached else ""
-		cart_label.text = "Cart %.0f/%.0f kg%s" % [get_total_weight(), max_weight, state_suffix]
+		cart_label.text = "Cart %.0f/%.0f kg (%d/%d)%s" % [
+			get_total_weight(),
+			max_weight,
+			boxes.size(),
+			max_boxes,
+			state_suffix,
+		]
