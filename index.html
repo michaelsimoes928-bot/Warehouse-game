@@ -129,7 +129,7 @@
         <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--card-border)]">
           <div class="min-w-0">
             <div id="upg-forklift-title" class="text-xs sm:text-sm font-semibold text-[var(--foreground)]">Forklift (Unlock)</div>
-            <div id="upg-forklift-desc" class="text-xs text-[var(--muted-foreground)]">Hoist whole pallets to Tier 2 &amp; tall Tier 3 bays · 100 kg lift</div>
+            <div id="upg-forklift-desc" class="text-xs text-[var(--muted-foreground)]">Hoist whole pallets to Tier 2 &amp; tall Tier 3 bays (Pallets only)</div>
           </div>
           <button id="btn-buy-forklift" type="button" class="shrink-0 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
             Buy $120
@@ -402,6 +402,7 @@
           y: FLOOR_Y - 12,
           vx: 0,
           ax: 0,
+          graceTimer: 0,
           facing: -1,
           followOffset: 68,
           wheelAngle: 0,
@@ -416,8 +417,7 @@
           vx: 0,
           ax: 0,
           facing: 1,
-          maxWeight: 100,
-          carriedBox: null,
+          palletSide: 1,
           carriedPallet: null,
           forkHeight: 0,
           forkTargetHeight: 0,
@@ -648,7 +648,7 @@
       }
 
       function getActiveCarriedBox() {
-        return state.player.drivingForklift ? state.forklift.carriedBox : state.player.heldBox;
+        return state.player.heldBox;
       }
 
       function getActiveCarriedPallet() {
@@ -671,7 +671,7 @@
           const loadW = getBoxesOnJackDirect().reduce((s, b) => s + b.weight, 0) +
                         (state.palletJack.carriedPallet ? getPalletTotalWeight(state.palletJack.carriedPallet) : 0);
           const weightFactor = clamp(1.0 - (loadW / 260) * 0.24, 0.72, 1.0);
-          const paceMult = state.haulPace === 'slow' ? 0.48 : 1.05;
+          const paceMult = state.haulPace === 'slow' ? 0.48 : 1.02;
           return p.baseSpeed * paceMult * weightFactor;
         }
         if (p.carriedPallet) return p.baseSpeed * 0.88;
@@ -705,15 +705,11 @@
       function syncForkliftLoad() {
         const f = state.forklift;
         const forkTop = f.y + 12 - f.forkHeight;
-        if (f.carriedBox) {
-          f.carriedBox.x = f.x + f.facing * 52;
-          f.carriedBox.y = forkTop - f.carriedBox.h * 0.5;
-        }
         if (f.carriedPallet) {
-          f.carriedPallet.x = f.x + f.facing * 56;
+          f.carriedPallet.x = f.x + f.palletSide * 56;
           f.carriedPallet.y = forkTop - PALLET_H * 0.5;
           f.carriedPallet.vx = f.vx;
-          f.carriedPallet.ax = f.ax * 0.75; // Forklift rides slightly smoother
+          f.carriedPallet.ax = f.ax;
         }
       }
 
@@ -747,6 +743,7 @@
           y: FLOOR_Y - PALLET_H * 0.5,
           vx: 0,
           ax: 0,
+          graceTimer: 0.4,
           liftY: 0,
           location: 'FLOOR',
           shelfSlotIndex: -1,
@@ -759,13 +756,13 @@
         for (let i = 0; i < boxCount; i++) {
           const sku = missing.length > 0 ? missing.shift() : SKU_LIST[randInt(0, SKU_LIST.length - 1)];
           const info = SKUS[sku];
-          const maxLift = state.ownsForklift ? Math.max(state.player.maxCarryWeight, 36) : state.player.maxCarryWeight;
-          const isHeavy = (state.strengthLevel >= 2 || state.ownsForklift) && Math.random() < 0.25;
+          const maxLift = state.player.maxCarryWeight;
+          const isHeavy = state.strengthLevel >= 2 && Math.random() < 0.25;
           let weight;
           if (isHeavy) {
             weight = randInt(Math.min(23, maxLift), maxLift);
           } else {
-            const hi = Math.max(info.minW, Math.min(info.maxW, state.player.maxCarryWeight));
+            const hi = Math.max(info.minW, Math.min(info.maxW, maxLift));
             weight = randInt(info.minW, hi);
           }
           const dims = getBoxDimensions(weight);
@@ -960,10 +957,14 @@
         carrier.balanceOffset = clamp((allMX / Math.max(allMass, 1)) / (halfDeck * 0.78), -1, 1);
 
         const stab = getStabilizerFactor();
-        const accel = carrier.ax || 0;
-        const speed = Math.abs(carrier.vx || 0);
-        const bumpJitter = speed > 165
-          ? Math.sin(state.clockPulse * 24) * Math.pow((speed - 165) / 140, 1.4) * 0.22
+        if ((carrier.graceTimer || 0) > 0) {
+          carrier.graceTimer = Math.max(0, carrier.graceTimer - dt);
+        }
+        const inGrace = (carrier.graceTimer || 0) > 0;
+        const accel = inGrace ? 0 : clamp(carrier.ax || 0, -600, 600);
+        const speed = inGrace ? 0 : Math.abs(carrier.vx || 0);
+        const bumpJitter = speed > 195
+          ? Math.sin(state.clockPulse * 18) * ((speed - 195) / 160) * 0.14
           : 0;
 
         let maxTiltSeen = 0;
@@ -983,24 +984,24 @@
           const baseY = b.stackY - b.h * 0.5;
           const comHeight = Math.max(12, st.comY - baseY);
 
-          const massLeverage = 0.75 + (st.mass / 55);
-          const heightLeverage = comHeight / 40;
-          const inertialPush = ((-accel / 780) + bumpJitter) * heightLeverage * massLeverage / stab;
+          const massLeverage = 0.72 + (st.mass / 60);
+          const heightLeverage = comHeight / 44;
+          const inertialPush = ((-accel / 950) + bumpJitter) * heightLeverage * massLeverage / stab;
 
-          if (Math.abs(overhangRatio) > 0.88) {
+          if (Math.abs(overhangRatio) > 0.90) {
             const dir = Math.sign(offset || 1);
-            b.tiltVel += dir * (3.6 + Math.abs(overhangRatio) * 3.0) * dt;
+            b.tiltVel += dir * (2.8 + Math.abs(overhangRatio) * 2.4) * dt;
             b.tilt += b.tiltVel * dt;
           } else {
-            const targetTilt = overhangRatio * 0.22 + inertialPush * 0.34;
-            b.tiltVel += (targetTilt - b.tilt) * 26 * dt - b.tiltVel * 5.8 * dt;
+            const targetTilt = overhangRatio * 0.22 + inertialPush * 0.32;
+            b.tiltVel += (targetTilt - b.tilt) * 22 * dt - b.tiltVel * 6.5 * dt;
             b.tilt += b.tiltVel * dt;
           }
 
           maxTiltSeen = Math.max(maxTiltSeen, Math.abs(b.tilt));
-          const tipLimit = 0.35 * (0.92 + (stab - 1) * 0.25);
+          const tipLimit = 0.42 * (0.95 + (stab - 1) * 0.25);
 
-          if (Math.abs(b.tilt) > tipLimit || Math.abs(overhangRatio) > 0.98) {
+          if (Math.abs(b.tilt) > tipLimit || Math.abs(overhangRatio) > 1.02) {
             const queue = [b];
             while (queue.length > 0) {
               const cur = queue.shift();
@@ -1026,10 +1027,10 @@
             b.location = 'FALLING';
             b.palletId = -1;
             b.supportBox = null;
-            b.vx = (carrier.vx || 0) * 0.55 + fallDir * (80 + Math.random() * 60);
-            b.vy = -85 - Math.random() * 50;
+            b.vx = clamp((carrier.vx || 0) * 0.35 + fallDir * (38 + Math.random() * 32), -220, 220);
+            b.vy = -22 - Math.random() * 24;
             b.angle = b.tilt;
-            b.angVel = fallDir * (3.2 + Math.random() * 2.5);
+            b.angVel = fallDir * (1.8 + Math.random() * 1.4);
             b.bounced = false;
             b.tilt = 0;
             b.tiltVel = 0;
@@ -1038,7 +1039,7 @@
           const remaining = list.filter(b => !toFall.has(b));
           refreshStackSupports(remaining);
           addFloater(firstX, firstY, toFall.size > 1 ? `SPILL! (${toFall.size} BOXES!)` : 'TIPPED OVER!', '#f87171');
-          setStatus(speed > 165
+          setStatus(speed > 175
             ? 'Too fast! Stack tipped off — use Careful pace or put heavy boxes low & centered!'
             : 'Unbalanced stack tipped off! Put heavy boxes low & centered.');
         }
@@ -1426,12 +1427,24 @@
         queueOrExecute(pallet.x, () => {
           if (!p.usingJack || j.carriedPallet || getBoxesOnJackDirect().length > 0) return;
           detachPalletFromShelf(pallet);
+          // Pick open side so worker never clamps against the wall and snaps the pallet!
+          if (pallet.x < 170) p.jackAttachSide = -1;
+          else if (pallet.x > WORLD_W - 170) p.jackAttachSide = 1;
+          p.facing = p.jackAttachSide;
+          j.facing = p.jackAttachSide;
           j.x = pallet.x;
-          p.x = clamp(pallet.x - p.jackAttachSide * j.followOffset, getEffectiveMinX(), getEffectiveMaxX());
+          p.x = pallet.x - p.jackAttachSide * j.followOffset;
+          p.vx = 0;
+          j.vx = 0;
+          j.ax = 0;
+          j.graceTimer = 0.45;
           j.carriedPallet = pallet;
           pallet.location = 'JACK';
           pallet.liftY = 7;
           pallet.y = FLOOR_Y - PALLET_H * 0.5 - pallet.liftY;
+          pallet.vx = 0;
+          pallet.ax = 0;
+          pallet.graceTimer = 0.45;
           sfx.pump();
           const env = getPalletEnvelope(pallet);
           addFloater(pallet.x, getPalletDeckY(pallet) - 24, `LIFTED (${env.totalHeight}px tall)`, '#fbbf24');
@@ -1446,9 +1459,9 @@
         const f = state.forklift;
 
         if (p.drivingForklift) {
-          if (f.carriedBox || f.carriedPallet) {
+          if (f.carriedPallet) {
             sfx.blocked();
-            setStatus('Place or Drop your forks load before hopping off the Forklift.');
+            setStatus('Place or Drop the pallet on your forks before hopping off the Forklift.');
             return;
           }
           state.pendingAction = null;
@@ -1460,7 +1473,7 @@
           p.y = FLOOR_Y - 40;
           f.forkTargetHeight = 0;
           sfx.forklift();
-          setStatus('Hopped off the Forklift.');
+          setStatus('Hopped off the Forklift. You can now lift individual boxes on foot.');
           refreshHUD();
           return;
         }
@@ -1475,9 +1488,10 @@
           if (p.heldBox || p.usingJack || p.carriedPallet || p.drivingForklift) return;
           p.drivingForklift = true;
           p.x = f.x;
+          p.vx = 0;
           p.facing = f.facing;
           sfx.forklift();
-          setStatus('Driving Forklift! Tap any pallet base to hoist whole pallets onto Tiers 1, 2, or 3!');
+          setStatus('Driving Forklift (Pallets only)! Tap any pallet base to hoist onto Tiers 1–3, or tap Forklift to hop off.');
           refreshHUD();
         });
       }
@@ -1485,9 +1499,9 @@
       function tryForkliftLiftPallet(pallet) {
         const f = state.forklift;
         if (!state.player.drivingForklift) return;
-        if (f.carriedBox || f.carriedPallet) {
+        if (f.carriedPallet) {
           sfx.blocked();
-          setStatus('Forks are already full! Place or Drop your current load first.');
+          setStatus('Forks already hold a pallet! Rack it or tap Drop first.');
           return;
         }
         if (state.palletJack.carriedPallet === pallet) {
@@ -1499,10 +1513,21 @@
           : 1;
 
         queueOrExecute(pallet.x, () => {
-          if (!state.player.drivingForklift || f.carriedBox || f.carriedPallet) return;
+          if (!state.player.drivingForklift || f.carriedPallet) return;
           detachPalletFromShelf(pallet);
+          f.palletSide = pallet.x >= f.x ? 1 : -1;
+          f.facing = f.palletSide;
+          state.player.facing = f.palletSide;
+          f.x = clamp(pallet.x - f.palletSide * 56, 86, WORLD_W - 86);
+          state.player.x = f.x;
+          state.player.vx = 0;
+          f.vx = 0;
+          f.ax = 0;
           pallet.location = 'FORKLIFT';
           pallet.liftY = 0;
+          pallet.vx = 0;
+          pallet.ax = 0;
+          pallet.graceTimer = 0.45;
           f.carriedPallet = pallet;
           if (wasTier >= 2) {
             f.forkHeight = wasTier === 3 ? 204 : 102;
@@ -1533,7 +1558,6 @@
         }
 
         const p = state.player;
-        // Tier permission check
         if (p.usingJack && bounds.requiresForkliftForPallet) {
           sfx.blocked();
           setStatus(state.ownsForklift
@@ -1547,7 +1571,6 @@
           return;
         }
 
-        // Physical Spot Size Clearance Check!
         const fit = checkPalletFitsSlot(pallet, slotIdx);
         if (!fit.ok) {
           sfx.blocked();
@@ -1555,7 +1578,6 @@
           return;
         }
 
-        // Release from current carrier
         if (p.drivingForklift) {
           state.forklift.carriedPallet = null;
           const liftH = bounds.tier === 3 ? 204 : (bounds.tier === 2 ? 102 : 8);
@@ -1576,6 +1598,7 @@
         pallet.liftY = 0;
         pallet.vx = 0;
         pallet.ax = 0;
+        pallet.graceTimer = 0.3;
         pallet.x = bounds.cx;
         pallet.y = bounds.deckY - PALLET_H * 0.5;
         state.shelfSlots[slotIdx] = { type: 'PALLET', pallet };
@@ -1587,7 +1610,7 @@
         refreshHUD();
       }
 
-      // ─── Box Picking & Placement ───────────────────────────────────────────
+      // ─── Box Picking & Placement (Strictly On-Foot, No Equipment!) ─────────
       function detachBoxFromCurrentLocation(box) {
         const oldLoc = box.location;
         const oldPalletId = box.palletId;
@@ -1613,11 +1636,6 @@
       }
 
       function releaseActiveCarriedBox() {
-        if (state.player.drivingForklift) {
-          const b = state.forklift.carriedBox;
-          state.forklift.carriedBox = null;
-          return b;
-        }
         const b = state.player.heldBox;
         state.player.heldBox = null;
         return b;
@@ -1625,10 +1643,27 @@
 
       function tryPickUpBox(box) {
         const p = state.player;
-        const f = state.forklift;
         if (box.shipping || box.location === 'FALLING') return;
 
-        // Check if box is on Tier 3 (either loose or on a Tier 3 shelved pallet)
+        // Individual boxes can ONLY be lifted on foot with NO equipment!
+        if (p.drivingForklift) {
+          sfx.blocked();
+          box.shakeTimer = 0.25;
+          setStatus('You must be on foot with no equipment to lift individual boxes! Tap Forklift to hop off, or tap a pallet base.');
+          return;
+        }
+        if (p.usingJack || p.carriedPallet) {
+          sfx.blocked();
+          box.shakeTimer = 0.25;
+          setStatus('Release your equipment first (tap your worker) to lift individual boxes on foot.');
+          return;
+        }
+        if (p.heldBox) {
+          sfx.blocked();
+          setStatus('Already holding a box! Place or drop it first.');
+          return;
+        }
+
         let boxTier = 0;
         if (box.location === 'SHELF' && box.shelfSlotIndex >= 0) {
           boxTier = RACK_SLOTS[box.shelfSlotIndex].tier;
@@ -1638,12 +1673,12 @@
             boxTier = RACK_SLOTS[pl.shelfSlotIndex].tier;
           }
         }
-        if (!p.drivingForklift && boxTier === 3) {
+        if (boxTier === 3) {
           sfx.blocked();
           box.shakeTimer = 0.30;
           setStatus(state.ownsForklift
-            ? 'Tier 3 is too high on foot! Hop into your Forklift to reach Tier 3.'
-            : 'Tier 3 requires a Forklift! Buy one in the Upgrade Shop.');
+            ? 'Tier 3 is too high on foot! Use the Forklift to bring the pallet down first, then pick boxes on foot.'
+            : 'Tier 3 requires a Forklift to lower the pallet first!');
           return;
         }
 
@@ -1654,44 +1689,10 @@
           return;
         }
 
-        if (p.drivingForklift) {
-          if (f.carriedBox || f.carriedPallet) {
-            sfx.blocked();
-            setStatus('Forks already hold something! Place or Drop it first.');
-            return;
-          }
-          if (boxTier >= 2) {
-            f.forkHeight = boxTier === 3 ? 204 : 102;
-            f.forkTargetHeight = 0;
-            sfx.lift();
-          } else {
-            sfx.pick();
-          }
-          detachBoxFromCurrentLocation(box);
-          box.location = 'FORKLIFT';
-          f.carriedBox = box;
-          syncForkliftLoad();
-          reconcileActiveOrder(false);
-          setStatus(`Forklift lifted ${SKUS[box.sku].code} (${box.weight} kg).`);
-          refreshHUD();
-          return;
-        }
-
-        if (p.usingJack || p.carriedPallet) {
-          sfx.blocked();
-          box.shakeTimer = 0.25;
-          setStatus('Tap your worker to release equipment before picking up a box.');
-          return;
-        }
-        if (p.heldBox) {
-          sfx.blocked();
-          setStatus('Already holding a box! Place or drop it first.');
-          return;
-        }
         if (box.weight > p.maxCarryWeight) {
           sfx.blocked();
           box.shakeTimer = 0.25;
-          setStatus(`Too heavy (${box.weight} kg > ${p.maxCarryWeight} kg cap)! ${state.ownsForklift ? 'Use the Forklift!' : 'Upgrade Belt or buy Forklift.'}`);
+          setStatus(`Too heavy (${box.weight} kg > ${p.maxCarryWeight} kg cap)! Upgrade Lifting Belt in the shop.`);
           return;
         }
 
@@ -2033,7 +2034,7 @@
             walkToFloor(wx);
             return;
           }
-          // Empty Forklift forks: tap Forklift to hop out, tap Pallet base to hoist whole pallet, tap Box to pick 1 box!
+          // Empty Forklift forks: tap Forklift to hop out, tap Pallet base to hoist whole pallet (never individual boxes!)
           if (pointInForklift(wx, wy)) {
             toggleForkliftUse();
             return;
@@ -2045,7 +2046,9 @@
           }
           const clickedBox = getBoxAtPoint(wx, wy);
           if (clickedBox) {
-            queueOrExecute(clickedBox.x, () => tryPickUpBox(clickedBox));
+            sfx.blocked();
+            clickedBox.shakeTimer = 0.25;
+            setStatus('Forklift lifts pallets only! Hop off (tap Forklift) to lift individual boxes, or tap the wooden pallet base.');
             return;
           }
           walkToFloor(wx);
@@ -2238,7 +2241,7 @@
           btnBuyForklift.disabled = true;
         } else {
           upgForkliftTitle.textContent = 'Forklift (Unlock)';
-          upgForkliftDesc.textContent = 'Hoist whole pallets to Tier 2 & tall Tier 3 bays · 100 kg lift';
+          upgForkliftDesc.textContent = 'Hoist whole pallets to Tier 2 & tall Tier 3 bays (Pallets only)';
           btnBuyForklift.textContent = `Buy $${FORKLIFT_COST}`;
           btnBuyForklift.disabled = state.cash < FORKLIFT_COST;
         }
@@ -2311,10 +2314,8 @@
           if (state.forklift.carriedPallet) {
             const env = getPalletEnvelope(state.forklift.carriedPallet);
             modeTxt = `Forklift Pallet (${env.boxCount} boxes, ${env.totalHeight}px tall)`;
-          } else if (carriedBox) {
-            modeTxt = `Forklift (${SKUS[carriedBox.sku].code} ${carriedBox.weight}kg)`;
           } else {
-            modeTxt = 'Forklift (Empty)';
+            modeTxt = 'Forklift (Empty — Pallets only)';
           }
         } else if (p.carriedPallet) {
           modeTxt = `Empty Pallet #${p.carriedPallet.id}`;
@@ -2640,16 +2641,17 @@
           state.dockWaitTick = 0;
         }
 
-        // Movement with real acceleration & braking
+        // Smooth Movement & Physics-Driven Acceleration (No 1-frame snap spikes!)
         const p = state.player;
-        const prevJackVx = state.palletJack.vx;
-        const prevForkVx = f.vx;
+        const haulingHeavy = p.usingJack || (p.drivingForklift && Boolean(f.carriedPallet));
+        const prevPlayerVx = p.vx;
 
         if (p.hasTarget) {
           const dx = p.targetX - p.x;
-          if (Math.abs(dx) <= 6) {
+          const stopDist = haulingHeavy ? 8 : 6;
+          if (Math.abs(dx) <= stopDist && (!haulingHeavy || Math.abs(p.vx) <= 55)) {
             p.x = p.targetX;
-            p.vx = 0;
+            if (!haulingHeavy) p.vx = 0;
             p.hasTarget = false;
             state.walkMarker.visible = false;
             if (state.pendingAction) {
@@ -2658,45 +2660,52 @@
               fn();
             }
           } else {
-            p.facing = dx > 0 ? 1 : -1;
+            // Do NOT flip forklift facing while carrying a pallet (drive forward/reverse smoothly!)
+            if (!(p.drivingForklift && f.carriedPallet)) {
+              p.facing = dx > 0 ? 1 : -1;
+            }
             const maxSpd = getCurrentMaxSpeed();
-            if (p.usingJack || (p.drivingForklift && f.carriedPallet)) {
-              const accelRate = state.haulPace === 'slow' ? 240 : 860;
-              const desiredVx = Math.sign(dx) * Math.min(maxSpd, Math.abs(dx) * 4.5);
+            if (haulingHeavy) {
+              const accelRate = state.haulPace === 'slow' ? 180 : 480;
+              const desiredVx = Math.sign(dx) * Math.min(maxSpd, Math.abs(dx) * 3.2);
               const dv = desiredVx - p.vx;
               const maxDv = accelRate * dt;
               p.vx += clamp(dv, -maxDv, maxDv);
             } else {
-              p.vx = Math.sign(dx) * Math.min(maxSpd, Math.abs(dx) / Math.max(dt, 0.001));
+              p.vx = Math.sign(dx) * Math.min(maxSpd, Math.abs(dx) / Math.max(dt, 0.008));
             }
             p.x += p.vx * dt;
             p.walkPhase += dt * (Math.abs(p.vx) * 0.055);
             if (p.usingJack) state.palletJack.wheelAngle += p.vx * dt * 0.14;
             if (p.drivingForklift) {
-              f.facing = p.facing;
+              if (!f.carriedPallet) f.facing = p.facing;
               f.wheelAngle += p.vx * dt * 0.10;
             }
           }
         } else {
-          const brakeRate = (p.usingJack || (p.drivingForklift && f.carriedPallet))
-            ? (state.haulPace === 'slow' ? 280 : 920)
+          const brakeRate = haulingHeavy
+            ? (state.haulPace === 'slow' ? 210 : 520)
             : 1800;
           if (Math.abs(p.vx) <= brakeRate * dt) p.vx = 0;
           else p.vx -= Math.sign(p.vx) * brakeRate * dt;
           p.x += p.vx * dt;
+          if (p.usingJack) state.palletJack.wheelAngle += p.vx * dt * 0.14;
+          if (p.drivingForklift) f.wheelAngle += p.vx * dt * 0.10;
         }
         p.x = clamp(p.x, getEffectiveMinX(), getEffectiveMaxX());
 
+        // Compute smooth clamped horizontal acceleration directly from velocity change (never from snapped x!)
+        const rawPlayerAx = clamp((p.vx - prevPlayerVx) / Math.max(dt, 0.01), -600, 600);
+
         // Sync Forklift
         if (p.drivingForklift) {
-          const oldFx = f.x;
           f.x = p.x;
-          f.vx = (f.x - oldFx) / Math.max(dt, 0.001);
-          f.ax = (f.vx - prevForkVx) / Math.max(dt, 0.001);
+          f.vx = p.vx;
+          f.ax += (rawPlayerAx * 0.72 - f.ax) * Math.min(1, dt * 8);
           syncForkliftLoad();
         } else {
           f.vx = 0;
-          f.ax = 0;
+          f.ax *= 0.8;
         }
 
         // Sync Empty Pallet in hands / Held box
@@ -2710,25 +2719,22 @@
           p.heldBox.y = p.y - 12 + (p.hasTarget ? Math.sin(p.walkPhase * 2) * 2 : 0);
         }
 
-        // Sync Pallet Jack & its carried pallet
+        // Sync Pallet Jack & its carried pallet smoothly
         if (p.usingJack) {
-          const oldJx = state.palletJack.x;
           state.palletJack.x = clamp(p.x + p.jackAttachSide * state.palletJack.followOffset, 74, WORLD_W - 74);
-          state.palletJack.vx = (state.palletJack.x - oldJx) / Math.max(dt, 0.001);
-          state.palletJack.ax = (state.palletJack.vx - prevJackVx) / Math.max(dt, 0.001);
+          state.palletJack.vx = p.vx;
+          state.palletJack.ax += (rawPlayerAx - state.palletJack.ax) * Math.min(1, dt * 8);
 
           const jpl = state.palletJack.carriedPallet;
           if (jpl) {
-            const oldPx = jpl.x;
-            const prevPvx = jpl.vx;
             jpl.x = state.palletJack.x;
             jpl.y = FLOOR_Y - PALLET_H * 0.5 - jpl.liftY;
-            jpl.vx = (jpl.x - oldPx) / Math.max(dt, 0.001);
-            jpl.ax = (jpl.vx - prevPvx) / Math.max(dt, 0.001);
+            jpl.vx = state.palletJack.vx;
+            jpl.ax = state.palletJack.ax;
           }
         } else {
           state.palletJack.vx = 0;
-          state.palletJack.ax = 0;
+          state.palletJack.ax *= 0.8;
         }
 
         // Zero velocities on stationary floor/shelf pallets, then run 2D stack physics on ALL pallets & jack!
