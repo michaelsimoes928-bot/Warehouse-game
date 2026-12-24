@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Warehouse Logistics — Pallet Racking & Physics</title>
+  <title>Warehouse Logistics — Upgraded Sprites & Floor Collisions</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -18,7 +18,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm font-semibold tabular-nums">
           <span id="hud-shift" class="px-2 py-0.5 rounded-md bg-[var(--secondary)] text-[var(--secondary-foreground)]">Shift 1</span>
-          <span id="hud-time" class="font-mono text-[var(--foreground)]">02:00</span>
+          <span id="hud-time" class="font-mono text-[var(--foreground)]">01:30</span>
           <span id="hud-cash" class="text-[var(--success)] font-mono font-bold">$0</span>
           <span id="hud-waiting" style="display:none;" class="px-2 py-0.5 rounded-md bg-red-600 text-white font-mono text-xs animate-pulse">Delivery Waiting: 1</span>
           <span id="hud-unshelved" class="text-[var(--warning)] font-mono text-xs">Unshelved: 0</span>
@@ -58,7 +58,7 @@
         <canvas id="game-canvas" class="w-full h-full"></canvas>
       </div>
 
-      <!-- Quick-Zone Navigation + Controls Bar -->
+      <!-- Quick-Zone Navigation + Legend -->
       <div class="border-t border-[var(--card-border)] px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--card)]">
         <div class="flex items-center gap-1.5 w-full sm:w-auto justify-between sm:justify-start">
           <button id="nav-inbound" type="button" class="flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition">
@@ -77,13 +77,17 @@
             Outbound →
           </button>
         </div>
-        <p class="text-xs text-[var(--muted-foreground)] hidden lg:block">
-          Rack whole pallets to maximize storage (watch bay height!) · Clear Inbound so waiting trucks don't fine you
-        </p>
+        <div class="hidden md:flex items-center gap-2 text-xs text-[var(--muted-foreground)] font-mono">
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-xs inline-block" style="background:#4ade80"></i>6kg</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-xs inline-block" style="background:#a3e635"></i>10kg</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-xs inline-block" style="background:#facc15"></i>14kg</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-xs inline-block" style="background:#fb923c"></i>19kg</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-xs inline-block" style="background:#ef4444"></i>24kg</span>
+        </div>
       </div>
     </main>
 
-    <!-- Between-Shifts Summary & Upgrade Shop (In-Flow View — Works Reliably on All Mobile Screens) -->
+    <!-- Between-Shifts Summary & Upgrade Shop (In-Flow View) -->
     <section id="shop-modal" style="display:none;" class="bg-[var(--card)] border border-[var(--border)] rounded-2xl w-full max-w-xl mx-auto p-4 sm:p-5 flex-col gap-3.5 shadow-lg">
       <div class="text-center space-y-1.5">
         <h2 id="shop-title" class="text-lg sm:text-xl font-bold text-[var(--foreground)]">Shift 1 Complete!</h2>
@@ -162,7 +166,7 @@
         <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--background)] border border-[var(--card-border)]">
           <div class="min-w-0">
             <div id="upg-strength-title" class="text-xs sm:text-sm font-semibold text-[var(--foreground)]">Lifting Belt (Lv.1 → 2)</div>
-            <div id="upg-strength-desc" class="text-xs text-[var(--muted-foreground)]">+8 kg manual carry cap &amp; Heavy★ +$15 crates</div>
+            <div id="upg-strength-desc" class="text-xs text-[var(--muted-foreground)]">Carry heavy Orange &amp; Red boxes much faster on foot</div>
           </div>
           <button id="btn-buy-strength" type="button" class="shrink-0 px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
             Buy $75
@@ -180,7 +184,7 @@
 
   <script>
     (() => {
-      // Fallback tokens if opened directly outside Antigravity
+      // Fallback tokens when opened directly outside Antigravity
       const rootStyle = getComputedStyle(document.documentElement);
       if (!rootStyle.getPropertyValue('--background').trim()) {
         document.body.style.backgroundColor = '#0f141c';
@@ -198,18 +202,17 @@
       const FLOOR_Y = 442;
       const GRAVITY = 980;
 
-      // Pallet & Jack geometry (compact enough that whole pallets rack neatly!)
       const PALLET_W = 112;
       const PALLET_H = 14;
       const JACK_FORK_W = 104;
+      const PLAYER_HALF_W = 16;
+      const FORKLIFT_HALF_W = 46;
+      const JACK_HALF_W = 50;
 
       const INBOUND_ZONE = { x: 20, y: 150, w: 200, h: FLOOR_Y - 150 };
       const INBOUND_PALLET_X = 120;
 
       // Upgradeable Pallet Storage Rack (centered at SHELF_X = 590)
-      // Tier 1 (ground level — Pallet Jack or Forklift!): deck top 434, clear height 92px
-      // Tier 2 (mid level — loose box by hand, whole pallet by Forklift!): deck top 332, clear height 92px
-      // Tier 3 (High Bay — Forklift Only! Extra-tall clearance!): deck top 230, clear height 116px
       const SHELF_X = 590;
       const RACK_TIER_DECK_YS = [FLOOR_Y - 8, FLOOR_Y - 110, FLOOR_Y - 212];
       const RACK_TIER_CLEAR_H = [92, 92, 116];
@@ -246,20 +249,15 @@
         { x: 1222, y: FLOOR_Y - 22 },
       ];
 
-      const SKU_LIST = ['RED', 'BLUE', 'GREEN', 'GOLD'];
+      // 5 Fixed-Size, Fixed-Weight Boxes: Gradient from Light Green → Heavy Red!
+      const SKU_LIST = ['GREEN', 'LIME', 'YELLOW', 'ORANGE', 'RED'];
       const SKUS = {
-        RED:   { code: 'RED', name: 'Tools', color: '#dc4a4a', heavyColor: '#b02a30', minW: 10, maxW: 22 },
-        BLUE:  { code: 'BLU', name: 'Tech',  color: '#3b82f6', heavyColor: '#255cc4', minW: 6,  maxW: 15 },
-        GREEN: { code: 'GRN', name: 'Food',  color: '#2ea86a', heavyColor: '#1f7d4d', minW: 7,  maxW: 18 },
-        GOLD:  { code: 'GLD', name: 'Parts', color: '#d9a126', heavyColor: '#ae7912', minW: 14, maxW: 23 },
+        GREEN:  { code: 'GRN', name: 'Light',   weight: 6,  w: 38, h: 28, color: '#4ade80', dark: '#16a34a', light: '#86efac', border: '#14532d' },
+        LIME:   { code: 'LME', name: 'Mild',    weight: 10, w: 44, h: 33, color: '#a3e635', dark: '#65a30d', light: '#d9f99d', border: '#365314' },
+        YELLOW: { code: 'YLW', name: 'Medium',  weight: 14, w: 50, h: 38, color: '#facc15', dark: '#ca8a04', light: '#fef08a', border: '#713f12' },
+        ORANGE: { code: 'ORG', name: 'Heavy',   weight: 19, w: 56, h: 43, color: '#fb923c', dark: '#ea580c', light: '#fed7aa', border: '#7c2d12' },
+        RED:    { code: 'RED', name: 'Max',     weight: 24, w: 64, h: 48, color: '#ef4444', dark: '#b91c1c', light: '#fca5a5', border: '#7f1d1d' },
       };
-
-      // Compact weight-scaled box dimensions so multiple boxes fit neatly on a 112px pallet & inside 92px/116px rack bays!
-      function getBoxDimensions(weight) {
-        if (weight <= 12) return { w: 42, h: 30 };  // Small (2x2 fits easily in 92px bay!)
-        if (weight <= 19) return { w: 50, h: 37 };  // Medium (2x2 = 74+14=88px fits 92px bay!)
-        return { w: 58, h: 46 };                     // Large (2-high = 92+14=106px needs Tier 3 116px bay!)
-      }
 
       const MAX_UPGRADE_LEVEL = 4;
       const RACK_COSTS     = [0, 65, 110, 160];
@@ -329,6 +327,7 @@
         pump:     () => { playTone(210, 0.08, 'triangle', 0.08); playTone(310, 0.10, 'triangle', 0.08, 0.07); },
         tumble:   () => { playTone(180, 0.12, 'sawtooth', 0.08); playTone(115, 0.18, 'sawtooth', 0.08, 0.09); },
         thud:     () => playTone(95, 0.10, 'triangle', 0.10),
+        bump:     () => playTone(125, 0.06, 'triangle', 0.05),
         forklift: () => { playTone(165, 0.10, 'sawtooth', 0.05); playTone(220, 0.12, 'triangle', 0.06, 0.06); },
         lift:     () => { playTone(260, 0.12, 'sine', 0.06); playTone(390, 0.14, 'sine', 0.06, 0.08); },
         blocked:  () => { playTone(150, 0.11, 'sawtooth', 0.07); playTone(120, 0.12, 'sawtooth', 0.06, 0.09); },
@@ -356,7 +355,7 @@
         shiftOrdersMissed: 0,
         totalOrdersCompleted: 0,
 
-        rackLevel: 1,          // 1: 2 bays, 2: 4 bays, 3: 6 bays (Tier 3 tall!), 4: 9 bays (3x3)
+        rackLevel: 1,
         ownsForklift: false,
         jackLevel: 1,
         speedLevel: 1,
@@ -374,27 +373,28 @@
         dockWaitTick: 0,
         outboundFlash: 0,
         clockPulse: 0,
+        bumpCooldown: 0,
         statusMessage: 'Haul incoming pallets out of Inbound & into Rack bays before the next truck arrives!',
 
         player: {
-          x: 248,
+          x: 224,
           y: FLOOR_Y - 40,
           vx: 0,
           facing: 1,
-          targetX: 248,
+          targetX: 224,
           hasTarget: false,
           baseSpeed: 260,
           maxCarryWeight: 24,
-          interactRange: 130,
+          interactRange: 135,
           heldBox: null,
-          carriedPallet: null,   // Empty pallet carried by hand
+          carriedPallet: null,
           usingJack: false,
           drivingForklift: false,
           jackAttachSide: -1,
           walkPhase: 0,
+          disengagingIds: new Set(),
         },
 
-        // Multiple physical pallets!
         pallets: [],
 
         palletJack: {
@@ -412,7 +412,7 @@
         },
 
         forklift: {
-          x: 374,
+          x: 424,
           y: FLOOR_Y - 24,
           vx: 0,
           ax: 0,
@@ -426,13 +426,13 @@
         },
 
         boxes: [],
-        // Each rack slot holds null, { type: 'BOX', box }, or { type: 'PALLET', pallet }
         shelfSlots: new Array(9).fill(null),
         outboundBoxes: [null, null, null, null],
 
         orders: [],
         activeOrderId: null,
         pendingAction: null,
+        pendingTargetX: null,
         walkMarker: { visible: false, x: 0 },
         floaters: [],
 
@@ -613,7 +613,6 @@
         return FLOOR_Y - 14;
       }
 
-      // Measures total vertical stack height (including pallet thickness) & max half-width of boxes on pallet
       function getPalletEnvelope(pallet) {
         const list = getBoxesOnPallet(pallet);
         let maxTop = 0;
@@ -635,7 +634,7 @@
         if (env.totalHeight > bounds.clearH) {
           return {
             ok: false,
-            reason: `Stack too tall for Tier ${bounds.tier} (${env.totalHeight}px > ${bounds.clearH}px max)! Remove/rearrange a top box${bounds.tier < 3 ? ' or use tall Tier 3 (116px).' : '.'}`,
+            reason: `Stack too tall for Tier ${bounds.tier} (${env.totalHeight}px > ${bounds.clearH}px max)! Rearrange boxes${bounds.tier < 3 ? ' or use tall Tier 3 (116px).' : '.'}`,
           };
         }
         if (env.totalWidth > bounds.clearW + 8) {
@@ -675,9 +674,11 @@
           return p.baseSpeed * paceMult * weightFactor;
         }
         if (p.carriedPallet) return p.baseSpeed * 0.88;
-        if (p.heldBox && p.maxCarryWeight > 0) {
-          const ratio = clamp(p.heldBox.weight / p.maxCarryWeight, 0, 1);
-          return p.baseSpeed * clamp(1.0 - ratio * 0.22, 0.72, 1.0);
+        if (p.heldBox) {
+          // Lifting Belt upgrade reduces heavy-box carry slowdown!
+          const maxPenalty = Math.max(0.06, 0.28 - (state.strengthLevel - 1) * 0.07);
+          const ratio = clamp(p.heldBox.weight / 24, 0, 1);
+          return p.baseSpeed * clamp(1.0 - ratio * maxPenalty, 0.68, 1.0);
         }
         return p.baseSpeed;
       }
@@ -723,11 +724,149 @@
         }
       }
 
+      // ─── Floor Obstacle Collision System ───────────────────────────────────
+      // Rule: ANY box, pallet, or equipment on the floor blocks movement!
+      // ONLY exception: Pallet Jack and Forklift can pass each other.
+      function getMoverSpanAt(px) {
+        const p = state.player;
+        if (p.drivingForklift) {
+          let left = px - FORKLIFT_HALF_W;
+          let right = px + FORKLIFT_HALF_W;
+          if (state.forklift.carriedPallet) {
+            const plX = px + state.forklift.palletSide * 56;
+            left = Math.min(left, plX - PALLET_W * 0.5);
+            right = Math.max(right, plX + PALLET_W * 0.5);
+          }
+          return { left, right };
+        }
+        if (p.usingJack) {
+          const jx = px + p.jackAttachSide * state.palletJack.followOffset;
+          const halfJ = state.palletJack.carriedPallet ? PALLET_W * 0.5 : JACK_HALF_W;
+          return {
+            left: Math.min(px - PLAYER_HALF_W, jx - halfJ),
+            right: Math.max(px + PLAYER_HALF_W, jx + halfJ),
+          };
+        }
+        return { left: px - PLAYER_HALF_W, right: px + PLAYER_HALF_W };
+      }
+
+      function getFloorObstacles() {
+        const p = state.player;
+        const obs = [];
+
+        // 1. Loose boxes resting on the floor (or outbound lane floor)
+        for (const b of state.boxes) {
+          if (b.location === 'FLOOR') {
+            obs.push({
+              key: `box_${b.id}`,
+              label: `${SKUS[b.sku].code} box on floor`,
+              left: b.x - b.w * 0.5,
+              right: b.x + b.w * 0.5,
+            });
+          }
+        }
+
+        // 2. Pallets resting on the floor (shelved pallets are recessed inside racks)
+        for (const pl of state.pallets) {
+          if (pl.location === 'FLOOR') {
+            obs.push({
+              key: `pallet_${pl.id}`,
+              label: `Pallet #${pl.id}`,
+              left: pl.x - PALLET_W * 0.5,
+              right: pl.x + PALLET_W * 0.5,
+            });
+          }
+        }
+
+        // 3. Parked Pallet Jack (blocks on-foot worker; Forklift CAN pass it!)
+        if (!p.usingJack && !p.drivingForklift) {
+          const halfJ = state.palletJack.carriedPallet ? PALLET_W * 0.5 : JACK_HALF_W;
+          obs.push({
+            key: 'equipment_jack',
+            label: 'Pallet Jack',
+            left: state.palletJack.x - halfJ,
+            right: state.palletJack.x + halfJ,
+          });
+        }
+
+        // 4. Parked Forklift (blocks on-foot worker; Pallet Jack CAN pass it!)
+        if (state.ownsForklift && !p.drivingForklift && !p.usingJack) {
+          let left = state.forklift.x - FORKLIFT_HALF_W;
+          let right = state.forklift.x + FORKLIFT_HALF_W;
+          if (state.forklift.carriedPallet) {
+            const plX = state.forklift.x + state.forklift.palletSide * 56;
+            left = Math.min(left, plX - PALLET_W * 0.5);
+            right = Math.max(right, plX + PALLET_W * 0.5);
+          }
+          obs.push({
+            key: 'equipment_forklift',
+            label: 'Forklift',
+            left,
+            right,
+          });
+        }
+
+        return obs;
+      }
+
+      // Resolves horizontal movement from oldX to proposedX against all floor obstacles
+      function resolveFloorMovement(oldX, proposedX) {
+        if (Math.abs(proposedX - oldX) < 0.001) return { x: proposedX, hit: null };
+
+        const obstacles = getFloorObstacles();
+        const curSpan = getMoverSpanAt(oldX);
+        const dir = proposedX > oldX ? 1 : -1;
+        let resolvedX = proposedX;
+        let hitObs = null;
+
+        // Clean up any disengaging obstacle IDs we have fully separated from
+        for (const key of [...state.player.disengagingIds]) {
+          const match = obstacles.find(o => o.key === key);
+          if (!match || curSpan.right <= match.left - 2 || curSpan.left >= match.right + 2) {
+            state.player.disengagingIds.delete(key);
+          }
+        }
+
+        for (const o of obstacles) {
+          if (state.player.disengagingIds.has(o.key)) continue;
+
+          // If already overlapping slightly (e.g. just spawned/dropped), allow moving AWAY from center
+          // and block moving DEEPER into the obstacle so entities never phase through.
+          const alreadyOverlapping = curSpan.right > o.left + 1 && curSpan.left < o.right - 1;
+          const obsCenter = (o.left + o.right) * 0.5;
+          if (alreadyOverlapping) {
+            const moverCenter = (curSpan.left + curSpan.right) * 0.5;
+            if ((dir > 0 && moverCenter >= obsCenter) || (dir < 0 && moverCenter <= obsCenter)) {
+              continue; // moving away to separate!
+            }
+            resolvedX = oldX;
+            hitObs = o;
+            break;
+          }
+
+          const nextSpan = getMoverSpanAt(resolvedX);
+          if (dir > 0) {
+            if (curSpan.right <= o.left + 4 && nextSpan.right > o.left) {
+              const overlap = nextSpan.right - o.left;
+              resolvedX -= overlap;
+              hitObs = o;
+            }
+          } else {
+            if (curSpan.left >= o.right - 4 && nextSpan.left < o.right) {
+              const overlap = o.right - nextSpan.left;
+              resolvedX += overlap;
+              hitObs = o;
+            }
+          }
+        }
+
+        return { x: resolvedX, hit: hitObs };
+      }
+
       // ─── Inbound Dock Occupancy & Waiting Deliveries ───────────────────────
       function isInboundDockBlocked() {
         for (const pl of state.pallets) {
           if (pl.location === 'SHELF' || pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
-          // Any pallet resting on the floor (or jack) inside the Inbound landing zone blocks the dock
           if (pl.x - PALLET_W * 0.5 < INBOUND_ZONE.x + INBOUND_ZONE.w - 8 &&
               pl.x + PALLET_W * 0.5 > INBOUND_ZONE.x) {
             return true;
@@ -756,31 +895,20 @@
         for (let i = 0; i < boxCount; i++) {
           const sku = missing.length > 0 ? missing.shift() : SKU_LIST[randInt(0, SKU_LIST.length - 1)];
           const info = SKUS[sku];
-          const maxLift = state.player.maxCarryWeight;
-          const isHeavy = state.strengthLevel >= 2 && Math.random() < 0.25;
-          let weight;
-          if (isHeavy) {
-            weight = randInt(Math.min(23, maxLift), maxLift);
-          } else {
-            const hi = Math.max(info.minW, Math.min(info.maxW, maxLift));
-            weight = randInt(info.minW, hi);
-          }
-          const dims = getBoxDimensions(weight);
+          const weight = info.weight;
 
-          // Place neatly balanced left/right on the new pallet so it fits right out of the truck!
           const existing = getBoxesOnPallet(pallet);
           const leftH  = existing.filter(b => b.relX < 0).reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
           const rightH = existing.filter(b => b.relX >= 0).reduce((m, b) => Math.max(m, b.stackY + b.h * 0.5), 0);
-          const targetRelX = (leftH <= rightH ? -27 : 27) + randInt(-3, 3);
-          const landing = computeStackLandingOnPallet(pallet, targetRelX, dims.w, dims.h);
+          const targetRelX = (leftH <= rightH ? -25 : 25) + randInt(-3, 3);
+          const landing = computeStackLandingOnPallet(pallet, targetRelX, info.w, info.h);
 
           const box = {
             id: `B${state.nextBoxSeq++}`,
             sku,
             weight,
-            w: dims.w,
-            h: dims.h,
-            isHeavyBonus: isHeavy,
+            w: info.w,
+            h: info.h,
             shipping: false,
             location: 'PALLET',
             palletId: pallet.id,
@@ -806,7 +934,7 @@
         return pallet;
       }
 
-      function triggerIncomingTruck(isManual = false) {
+      function triggerIncomingTruck() {
         if (!isInboundDockBlocked()) {
           const count = randInt(2, 3);
           spawnInboundPalletShipment(count);
@@ -815,7 +943,6 @@
           setStatus(`Inbound pallet arrived (${count} boxes)! Haul it out with the Pallet Jack to clear Inbound.`);
           return true;
         }
-        // Inbound dock is occupied! Queue up a waiting delivery (incurs wait fees!)
         state.waitingDeliveries += 1;
         sfx.truck();
         addFloater(INBOUND_PALLET_X, FLOOR_Y - 125, `DELIVERY WAITING (${state.waitingDeliveries})!`, '#ef4444');
@@ -909,7 +1036,6 @@
           return;
         }
 
-        // Shelved pallets rest steadily inside steel rack bays
         if (isShelved) {
           carrier.balanceOffset = 0;
           carrier.maxTilt = 0;
@@ -1040,8 +1166,8 @@
           refreshStackSupports(remaining);
           addFloater(firstX, firstY, toFall.size > 1 ? `SPILL! (${toFall.size} BOXES!)` : 'TIPPED OVER!', '#f87171');
           setStatus(speed > 175
-            ? 'Too fast! Stack tipped off — use Careful pace or put heavy boxes low & centered!'
-            : 'Unbalanced stack tipped off! Put heavy boxes low & centered.');
+            ? 'Too fast! Stack tipped off — use Careful pace or put heavy Red/Orange boxes low & centered!'
+            : 'Unbalanced stack tipped off! Put big heavy boxes on the bottom.');
         }
 
         for (const b of list) {
@@ -1205,11 +1331,9 @@
       }
 
       function finalizeCompletedOrder(order) {
-        let heavyBonus = 0;
         for (const it of order.items) {
           const b = it.boxRef;
           if (!b) continue;
-          if (b.isHeavyBonus) heavyBonus += 15;
           const oi = state.outboundBoxes.indexOf(b);
           if (oi !== -1) state.outboundBoxes[oi] = null;
           const bi = state.boxes.indexOf(b);
@@ -1217,7 +1341,7 @@
         }
 
         const speedBonus = (order.timeLeft / order.maxTime >= 0.40) ? Math.round(order.payout * 0.35) : 0;
-        const totalEarn = order.payout + speedBonus + heavyBonus;
+        const totalEarn = order.payout + speedBonus;
         state.cash += totalEarn;
         state.shiftOrderEarnings += totalEarn;
         state.shiftOrdersCompleted += 1;
@@ -1228,8 +1352,7 @@
         if (state.activeOrderId === order.id) state.activeOrderId = null;
 
         addFloater(1120, FLOOR_Y - 110, `PAID +$${totalEarn}!`, '#4ade80');
-        const extras = (speedBonus > 0 ? ` +$${speedBonus} ASAP!` : '') +
-                       (heavyBonus > 0 ? ` +$${heavyBonus} heavy★!` : '');
+        const extras = speedBonus > 0 ? ` +$${speedBonus} ASAP!` : '';
         setStatus(`Order #${order.id} paid +$${order.payout}${extras}! Keep racking pallets to maximize storage.`);
         state.orderSpawnCooldown = Math.max(state.orderSpawnCooldown, randInt(24, 34));
         refreshHUD();
@@ -1276,20 +1399,30 @@
 
       function walkToFloor(worldX) {
         state.pendingAction = null;
+        state.pendingTargetX = null;
         movePlayerTo(worldX);
         state.walkMarker = { visible: true, x: state.player.targetX };
       }
 
+      function getMoverEdgeDistance(targetX) {
+        const span = getMoverSpanAt(state.player.x);
+        if (targetX < span.left) return span.left - targetX;
+        if (targetX > span.right) return targetX - span.right;
+        return 0;
+      }
+
       function queueOrExecute(targetX, action) {
         const p = state.player;
-        const reach = p.drivingForklift ? 148 : p.interactRange;
-        if (Math.abs(p.x - targetX) <= reach) {
+        const edgeReach = p.drivingForklift ? 115 : (p.usingJack ? 115 : 118);
+        if (getMoverEdgeDistance(targetX) <= edgeReach) {
           state.pendingAction = null;
+          state.pendingTargetX = null;
           p.hasTarget = false;
           state.walkMarker.visible = false;
           action();
         } else {
           state.pendingAction = action;
+          state.pendingTargetX = targetX;
           state.walkMarker.visible = false;
           const dir = p.x >= targetX ? 1 : -1;
           const standOffset = p.drivingForklift ? 92 : 68;
@@ -1334,10 +1467,11 @@
         if (!pl) return;
         p.carriedPallet = null;
         pl.location = 'FLOOR';
-        pl.x = clamp(p.x + p.facing * 52, 74, WORLD_W - 74);
+        pl.x = clamp(p.x + p.facing * (PLAYER_HALF_W + PALLET_W * 0.5 + 8), 74, WORLD_W - 74);
         pl.y = FLOOR_Y - PALLET_H * 0.5;
         pl.vx = 0;
         pl.ax = 0;
+        p.disengagingIds.add(`pallet_${pl.id}`);
         sfx.place();
         setStatus('Set empty pallet down on the floor.');
         refreshHUD();
@@ -1358,6 +1492,7 @@
 
         if (p.usingJack) {
           state.pendingAction = null;
+          state.pendingTargetX = null;
           p.usingJack = false;
           p.vx = 0;
           state.palletJack.vx = 0;
@@ -1366,8 +1501,9 @@
             state.palletJack.carriedPallet.vx = 0;
             state.palletJack.carriedPallet.ax = 0;
           }
+          p.disengagingIds.add('equipment_jack');
           sfx.jack();
-          setStatus('Released Pallet Jack handle. You can now pick up boxes manually.');
+          setStatus('Released Pallet Jack handle. You can now pick up boxes on foot.');
           refreshHUD();
           return;
         }
@@ -1379,6 +1515,8 @@
           p.jackAttachSide = Math.abs(dx) < 8 ? p.facing : (dx >= 0 ? 1 : -1);
           p.facing = p.jackAttachSide;
           state.palletJack.facing = p.jackAttachSide;
+          p.x = clamp(state.palletJack.x - p.jackAttachSide * state.palletJack.followOffset, getEffectiveMinX(), getEffectiveMaxX());
+          p.vx = 0;
           sfx.jack();
           setStatus(state.palletJack.carriedPallet
             ? 'Hauling pallet on Pallet Jack! Tap an empty Tier 1 Rack bay to store it, or tap pallet to lower.'
@@ -1393,13 +1531,13 @@
         if (!p.usingJack) return;
 
         if (j.carriedPallet === pallet) {
-          // Lower & detach pallet onto the floor right here!
           j.carriedPallet = null;
           pallet.location = 'FLOOR';
           pallet.liftY = 0;
           pallet.y = FLOOR_Y - PALLET_H * 0.5;
           pallet.vx = 0;
           pallet.ax = 0;
+          p.disengagingIds.add(`pallet_${pallet.id}`);
           sfx.place();
           setStatus('Lowered pallet onto the floor! Pull the empty Pallet Jack away.');
           refreshHUD();
@@ -1427,7 +1565,6 @@
         queueOrExecute(pallet.x, () => {
           if (!p.usingJack || j.carriedPallet || getBoxesOnJackDirect().length > 0) return;
           detachPalletFromShelf(pallet);
-          // Pick open side so worker never clamps against the wall and snaps the pallet!
           if (pallet.x < 170) p.jackAttachSide = -1;
           else if (pallet.x > WORLD_W - 170) p.jackAttachSide = 1;
           p.facing = p.jackAttachSide;
@@ -1465,12 +1602,15 @@
             return;
           }
           state.pendingAction = null;
+          state.pendingTargetX = null;
           p.drivingForklift = false;
           p.vx = 0;
           f.vx = 0;
           f.ax = 0;
-          p.x = clamp(f.x - f.facing * 52, 44, WORLD_W - 44);
+          const exitSide = f.x > WORLD_W - 140 ? -1 : (f.x < 140 ? 1 : -f.facing);
+          p.x = clamp(f.x + exitSide * (FORKLIFT_HALF_W + PLAYER_HALF_W + 6), 44, WORLD_W - 44);
           p.y = FLOOR_Y - 40;
+          p.disengagingIds.add('equipment_forklift');
           f.forkTargetHeight = 0;
           sfx.forklift();
           setStatus('Hopped off the Forklift. You can now lift individual boxes on foot.');
@@ -1544,7 +1684,6 @@
         });
       }
 
-      // Place a carried pallet (from Pallet Jack, Forklift, or empty-pallet hands) into a Rack Slot!
       function tryRackCarriedPallet(slotIdx) {
         const pallet = getActiveCarriedPallet();
         if (!pallet) return;
@@ -1645,11 +1784,10 @@
         const p = state.player;
         if (box.shipping || box.location === 'FALLING') return;
 
-        // Individual boxes can ONLY be lifted on foot with NO equipment!
         if (p.drivingForklift) {
           sfx.blocked();
           box.shakeTimer = 0.25;
-          setStatus('You must be on foot with no equipment to lift individual boxes! Tap Forklift to hop off, or tap a pallet base.');
+          setStatus('You must be on foot with no equipment to lift individual boxes! Tap Forklift to hop off.');
           return;
         }
         if (p.usingJack || p.carriedPallet) {
@@ -1689,13 +1827,6 @@
           return;
         }
 
-        if (box.weight > p.maxCarryWeight) {
-          sfx.blocked();
-          box.shakeTimer = 0.25;
-          setStatus(`Too heavy (${box.weight} kg > ${p.maxCarryWeight} kg cap)! Upgrade Lifting Belt in the shop.`);
-          return;
-        }
-
         detachBoxFromCurrentLocation(box);
         box.location = 'HELD';
         p.heldBox = box;
@@ -1709,12 +1840,11 @@
         const box = getActiveCarriedBox();
         if (!box) return;
 
-        // If pallet is currently sitting inside a Rack bay, check tier reach & slot clearance!
         if (pallet.location === 'SHELF' && pallet.shelfSlotIndex >= 0) {
           const bounds = getRackSlotBounds(pallet.shelfSlotIndex);
-          if (bounds.requiresForkliftForBox && !state.player.drivingForklift) {
+          if (bounds.requiresForkliftForBox) {
             sfx.blocked();
-            setStatus('Tier 3 is too high on foot! Use the Forklift.');
+            setStatus('Tier 3 is too high on foot! Lower the pallet with the Forklift first.');
             return;
           }
           const relX = worldTapX - pallet.x;
@@ -1742,7 +1872,7 @@
         sfx.place();
 
         const env = getPalletEnvelope(pallet);
-        setStatus(`Stacked ${SKUS[box.sku].code} on Pallet #${pallet.id} (${env.boxCount} boxes, ${env.totalHeight}px tall).`);
+        setStatus(`Stacked ${SKUS[box.sku].code} (${box.weight} kg) on Pallet #${pallet.id} (${env.boxCount} boxes, ${env.totalHeight}px tall).`);
         refreshHUD();
       }
 
@@ -1767,18 +1897,16 @@
         box.x = state.palletJack.x + box.relX;
         box.y = getJackDeckY() - box.stackY;
         sfx.place();
-        setStatus(`Balanced ${SKUS[box.sku].code} directly on Pallet Jack forks.`);
+        setStatus(`Balanced ${SKUS[box.sku].code} (${box.weight} kg) directly on Pallet Jack forks.`);
         refreshHUD();
       }
 
-      // Placing a SINGLE LOOSE BOX directly in an empty Rack bay (takes up that whole spot!)
       function tryPlaceLooseBoxOnShelf(slotIdx) {
         const box = getActiveCarriedBox();
         if (!box) return;
         if (slotIdx >= getUnlockedRackSlotCount()) return;
         const bounds = getRackSlotBounds(slotIdx);
 
-        // If bay already holds a PALLET, stack the box onto that shelved pallet!
         const occ = state.shelfSlots[slotIdx];
         if (occ && occ.type === 'PALLET') {
           tryPlaceBoxOnPallet(occ.pallet, bounds.cx);
@@ -1786,25 +1914,13 @@
         }
         if (occ !== null) {
           sfx.blocked();
-          setStatus('That rack bay is already occupied by a loose box! Use a pallet to fit multiple boxes per bay.');
+          setStatus('That rack bay is already occupied! Use a pallet to store multiple boxes per bay.');
           return;
         }
-        if (bounds.requiresForkliftForBox && !state.player.drivingForklift) {
+        if (bounds.requiresForkliftForBox) {
           sfx.blocked();
-          setStatus(state.ownsForklift
-            ? 'Tier 3 is too high! Use the Forklift to place boxes on Tier 3.'
-            : 'Tier 3 requires a Forklift! Buy one in the Upgrade Shop.');
+          setStatus('Tier 3 is too high on foot! Stack boxes on a pallet and hoist it up with the Forklift.');
           return;
-        }
-
-        if (state.player.drivingForklift) {
-          const liftH = bounds.tier === 3 ? 204 : (bounds.tier === 2 ? 102 : 8);
-          state.forklift.forkHeight = liftH;
-          state.forklift.forkTargetHeight = liftH;
-          state.forklift.forkHoldTimer = 0.25;
-          sfx.lift();
-        } else {
-          sfx.place();
         }
 
         releaseActiveCarriedBox();
@@ -1813,6 +1929,7 @@
         box.x = bounds.cx;
         box.y = bounds.deckY - box.h * 0.5;
         state.shelfSlots[slotIdx] = { type: 'BOX', box };
+        sfx.place();
         addFloater(box.x, box.y - box.h * 0.5 - 6, '1 BOX (FULL BAY)', '#fbbf24');
         setStatus(`Placed loose ${SKUS[box.sku].code} in Tier ${bounds.tier} (takes whole bay — rack a pallet to store many boxes!).`);
         refreshHUD();
@@ -1957,7 +2074,6 @@
         if (!state.shiftActive) return;
         ensureAudio();
 
-        // 1. Tapping any invoice sprite assigns that pick order immediately
         const clickedInvoice = getInvoiceAtPoint(wx, wy);
         if (clickedInvoice) {
           assignOrder(clickedInvoice);
@@ -1966,9 +2082,8 @@
 
         const p = state.player;
         const carriedBox = getActiveCarriedBox();
-        const carriedPallet = getActiveCarriedPallet();
 
-        // 2. Carrying an EMPTY pallet by hand
+        // 1. Carrying an EMPTY pallet by hand
         if (p.carriedPallet) {
           const slotIdx = getRackSlotAtPoint(wx, wy);
           if (slotIdx !== -1) {
@@ -1984,9 +2099,8 @@
           return;
         }
 
-        // 3. Holding a BOX (on foot or on Forklift forks)
+        // 2. Holding a BOX (strictly on foot)
         if (carriedBox) {
-          // Check pallets first (both floor pallets & shelved pallets!) so you can stack boxes onto any pallet at exact X!
           const dropPallet = getPalletDropTargetAtPoint(wx, wy);
           if (dropPallet) {
             const dropX = wx;
@@ -2009,16 +2123,14 @@
             return;
           }
           if (pointInPlayer(wx, wy)) {
-            setStatus(p.drivingForklift
-              ? 'Place the box on a pallet, rack, or Outbound (or tap Drop) before hopping off.'
-              : 'Place or drop your held box first.');
+            setStatus('Place or drop your held box first.');
             return;
           }
           walkToFloor(wx);
           return;
         }
 
-        // 4. Driving Forklift (carrying a loaded PALLET or empty forks)
+        // 3. Driving Forklift (Pallets ONLY!)
         if (p.drivingForklift) {
           if (state.forklift.carriedPallet) {
             const slotIdx = getRackSlotAtPoint(wx, wy);
@@ -2034,7 +2146,6 @@
             walkToFloor(wx);
             return;
           }
-          // Empty Forklift forks: tap Forklift to hop out, tap Pallet base to hoist whole pallet (never individual boxes!)
           if (pointInForklift(wx, wy)) {
             toggleForkliftUse();
             return;
@@ -2055,21 +2166,19 @@
           return;
         }
 
-        // 5. Pulling/pushing the Pallet Jack
+        // 4. Pulling/pushing the Pallet Jack
         if (p.usingJack) {
           if (pointInPlayer(wx, wy)) {
             togglePalletJackUse();
             return;
           }
           if (state.palletJack.carriedPallet) {
-            // Tap an empty Rack bay to slide the pallet in!
             const slotIdx = getRackSlotAtPoint(wx, wy);
             if (slotIdx !== -1) {
               const b = getRackSlotBounds(slotIdx);
               queueOrExecute(b.cx, () => tryRackCarriedPallet(slotIdx));
               return;
             }
-            // Tap the carried pallet itself to lower it onto the floor right here!
             const dropPl = getPalletDropTargetAtPoint(wx, wy);
             if (dropPl === state.palletJack.carriedPallet) {
               tryJackLiftPallet(dropPl);
@@ -2078,7 +2187,6 @@
             walkToFloor(wx);
             return;
           }
-          // Empty Pallet Jack: tap any pallet (base or boxes on it!) to slide under & lift it!
           const targetPallet = getPalletBaseAtPoint(wx, wy, true) || getPalletDropTargetAtPoint(wx, wy);
           if (targetPallet) {
             tryJackLiftPallet(targetPallet);
@@ -2099,7 +2207,7 @@
           return;
         }
 
-        // 6. On foot, empty-handed: boxes first, then Forklift, then Pallet base, then Pallet Jack / Worker, then floor
+        // 5. On foot, empty-handed: boxes first, then Forklift, Pallet base, Pallet Jack / Worker, Floor
         const clickedBox = getBoxAtPoint(wx, wy);
         if (clickedBox) {
           queueOrExecute(clickedBox.x, () => tryPickUpBox(clickedBox));
@@ -2143,6 +2251,7 @@
         state.waitingDeliveries = 0;
         state.dockWaitTick = 0;
         state.pendingAction = null;
+        state.pendingTargetX = null;
         state.orders = [];
         state.activeOrderId = null;
         state.orderSpawnCooldown = FIRST_ORDER_DELAY;
@@ -2151,12 +2260,11 @@
         gameStage.style.display = 'flex';
         resizeCanvas();
 
-        // Spawn an incoming pallet right at shift start if Inbound is clear
         if (!isInboundDockBlocked()) {
           spawnInboundPalletShipment(3);
         }
 
-        setStatus(`Shift ${num}: Haul the incoming pallet out of Inbound & rack it before the next truck arrives!`);
+        setStatus(`Shift ${num}: Haul incoming pallets out of Inbound & rack them! Floor boxes/equipment block movement.`);
         refreshHUD();
       }
 
@@ -2164,6 +2272,7 @@
         if (!state.shiftActive) return;
         state.shiftActive = false;
         state.pendingAction = null;
+        state.pendingTargetX = null;
         state.player.hasTarget = false;
         state.player.vx = 0;
         state.palletJack.vx = 0;
@@ -2274,13 +2383,13 @@
 
         if (state.strengthLevel >= MAX_UPGRADE_LEVEL) {
           upgStrengthTitle.textContent = `Lifting Belt (Lv.${state.strengthLevel} MAX)`;
-          upgStrengthDesc.textContent = `Manual carry cap: ${state.player.maxCarryWeight} kg + Heavy★ crates`;
+          upgStrengthDesc.textContent = 'Zero heavy-box slowdown when carrying Orange/Red boxes on foot!';
           btnBuyStrength.textContent = 'MAXED';
           btnBuyStrength.disabled = true;
         } else {
           const cost = STRENGTH_COSTS[state.strengthLevel];
           upgStrengthTitle.textContent = `Lifting Belt (Lv.${state.strengthLevel} → ${state.strengthLevel + 1})`;
-          upgStrengthDesc.textContent = `+8 kg manual cap (now ${state.player.maxCarryWeight} kg) & Heavy★ +$15 crates`;
+          upgStrengthDesc.textContent = 'Carry heavy Orange (19kg) & Red (24kg) boxes faster on foot';
           btnBuyStrength.textContent = `Buy $${cost}`;
           btnBuyStrength.disabled = state.cash < cost;
         }
@@ -2327,9 +2436,9 @@
             modeTxt = `Pallet Jack (${getBoxesOnJackDirect().length} boxes)`;
           }
         } else if (carriedBox) {
-          modeTxt = `${SKUS[carriedBox.sku].code} (${carriedBox.weight}/${p.maxCarryWeight} kg)`;
+          modeTxt = `${SKUS[carriedBox.sku].code} (${carriedBox.weight} kg)`;
         } else {
-          modeTxt = `Hands (0/${p.maxCarryWeight} kg)`;
+          modeTxt = 'On Foot (Empty Hands)';
         }
 
         elStats.textContent =
@@ -2366,7 +2475,7 @@
 
       btnDelivery.addEventListener('click', () => {
         if (!state.shiftActive || state.manualDeliveryCooldown > 0) return;
-        triggerIncomingTruck(true);
+        triggerIncomingTruck();
         state.manualDeliveryCooldown = MANUAL_DELIVERY_COOLDOWN;
         state.autoDeliveryTimer = AUTO_DELIVERY_INTERVAL;
         refreshHUD();
@@ -2396,10 +2505,11 @@
           state.forklift.carriedPallet = null;
           state.forklift.forkTargetHeight = 0;
           pl.location = 'FLOOR';
-          pl.x = clamp(state.forklift.x + state.forklift.facing * 56, 74, WORLD_W - 74);
+          pl.x = clamp(state.forklift.x + state.forklift.palletSide * 56, 74, WORLD_W - 74);
           pl.y = FLOOR_Y - PALLET_H * 0.5;
           pl.vx = 0;
           pl.ax = 0;
+          p.disengagingIds.add(`pallet_${pl.id}`);
           syncPalletBoxesWorldPos(pl);
           sfx.place();
           setStatus('Set pallet down on the floor with Forklift.');
@@ -2410,11 +2520,13 @@
         if (!carried) return;
         releaseActiveCarriedBox();
         carried.location = 'FLOOR';
-        carried.x = clamp(p.x + p.facing * 52, 56, WORLD_W - 56);
+        carried.x = clamp(p.x + p.facing * (PLAYER_HALF_W + carried.w * 0.5 + 8), 56, WORLD_W - 56);
         carried.y = FLOOR_Y - carried.h * 0.5;
+        p.disengagingIds.add(`box_${carried.id}`);
         state.pendingAction = null;
+        state.pendingTargetX = null;
         sfx.place();
-        setStatus(`Dropped ${SKUS[carried.sku].code} on the floor (remember to store on a rack before shift ends!).`);
+        setStatus(`Dropped ${SKUS[carried.sku].code} on the floor (blocks movement until moved!).`);
         refreshHUD();
       });
 
@@ -2545,6 +2657,7 @@
       function update(dt) {
         state.clockPulse += dt;
         if (state.outboundFlash > 0) state.outboundFlash = Math.max(0, state.outboundFlash - dt);
+        if (state.bumpCooldown > 0) state.bumpCooldown = Math.max(0, state.bumpCooldown - dt);
 
         const f = state.forklift;
         if (f.forkHoldTimer > 0) {
@@ -2605,16 +2718,15 @@
           }
         }
 
-        // Incoming shipment timer & waiting delivery dock queue!
+        // Incoming truck timer & waiting delivery dock queue
         state.autoDeliveryTimer -= dt;
         if (state.autoDeliveryTimer <= 0) {
-          triggerIncomingTruck(false);
+          triggerIncomingTruck();
           state.autoDeliveryTimer = AUTO_DELIVERY_INTERVAL;
         }
 
         if (state.waitingDeliveries > 0) {
           if (!isInboundDockBlocked()) {
-            // Dock cleared! Immediately unload one waiting truck!
             state.waitingDeliveries -= 1;
             state.dockWaitTick = 0;
             const count = randInt(2, 3);
@@ -2625,7 +2737,6 @@
               ? `Unloaded waiting truck! ${state.waitingDeliveries} more still waiting — clear Inbound!`
               : 'Waiting truck unloaded cleanly — dock wait fees stopped!');
           } else {
-            // Still blocked! Charge dock detention fee every 3 seconds
             state.dockWaitTick += dt;
             if (state.dockWaitTick >= DOCK_WAIT_TICK_SECONDS) {
               state.dockWaitTick -= DOCK_WAIT_TICK_SECONDS;
@@ -2641,26 +2752,28 @@
           state.dockWaitTick = 0;
         }
 
-        // Smooth Movement & Physics-Driven Acceleration (No 1-frame snap spikes!)
+        // Smooth Movement + Floor Obstacle Collision Resolution!
         const p = state.player;
         const haulingHeavy = p.usingJack || (p.drivingForklift && Boolean(f.carriedPallet));
         const prevPlayerVx = p.vx;
+        const oldX = p.x;
+        let proposedX = oldX;
 
         if (p.hasTarget) {
           const dx = p.targetX - p.x;
           const stopDist = haulingHeavy ? 8 : 6;
           if (Math.abs(dx) <= stopDist && (!haulingHeavy || Math.abs(p.vx) <= 55)) {
-            p.x = p.targetX;
+            proposedX = p.targetX;
             if (!haulingHeavy) p.vx = 0;
             p.hasTarget = false;
             state.walkMarker.visible = false;
             if (state.pendingAction) {
               const fn = state.pendingAction;
               state.pendingAction = null;
+              state.pendingTargetX = null;
               fn();
             }
           } else {
-            // Do NOT flip forklift facing while carrying a pallet (drive forward/reverse smoothly!)
             if (!(p.drivingForklift && f.carriedPallet)) {
               p.facing = dx > 0 ? 1 : -1;
             }
@@ -2674,13 +2787,7 @@
             } else {
               p.vx = Math.sign(dx) * Math.min(maxSpd, Math.abs(dx) / Math.max(dt, 0.008));
             }
-            p.x += p.vx * dt;
-            p.walkPhase += dt * (Math.abs(p.vx) * 0.055);
-            if (p.usingJack) state.palletJack.wheelAngle += p.vx * dt * 0.14;
-            if (p.drivingForklift) {
-              if (!f.carriedPallet) f.facing = p.facing;
-              f.wheelAngle += p.vx * dt * 0.10;
-            }
+            proposedX = oldX + p.vx * dt;
           }
         } else {
           const brakeRate = haulingHeavy
@@ -2688,13 +2795,47 @@
             : 1800;
           if (Math.abs(p.vx) <= brakeRate * dt) p.vx = 0;
           else p.vx -= Math.sign(p.vx) * brakeRate * dt;
-          p.x += p.vx * dt;
-          if (p.usingJack) state.palletJack.wheelAngle += p.vx * dt * 0.14;
-          if (p.drivingForklift) f.wheelAngle += p.vx * dt * 0.10;
+          proposedX = oldX + p.vx * dt;
         }
-        p.x = clamp(p.x, getEffectiveMinX(), getEffectiveMaxX());
 
-        // Compute smooth clamped horizontal acceleration directly from velocity change (never from snapped x!)
+        proposedX = clamp(proposedX, getEffectiveMinX(), getEffectiveMaxX());
+        const moveRes = resolveFloorMovement(oldX, proposedX);
+        p.x = clamp(moveRes.x, getEffectiveMinX(), getEffectiveMaxX());
+
+        if (moveRes.hit) {
+          // Stopped against a floor obstacle!
+          p.vx *= 0.2;
+          p.hasTarget = false;
+          state.walkMarker.visible = false;
+
+          // If we were walking toward an interactable and we're now within reach, execute it cleanly!
+          const edgeReach = p.drivingForklift ? 115 : (p.usingJack ? 115 : 118);
+          if (state.pendingAction && state.pendingTargetX !== null && getMoverEdgeDistance(state.pendingTargetX) <= edgeReach) {
+            const fn = state.pendingAction;
+            state.pendingAction = null;
+            state.pendingTargetX = null;
+            fn();
+          } else {
+            state.pendingAction = null;
+            state.pendingTargetX = null;
+            if (state.bumpCooldown <= 0) {
+              sfx.bump();
+              state.bumpCooldown = 0.45;
+              setStatus(`Path blocked by ${moveRes.hit.label}! Move or clear it out of the aisle.`);
+            }
+          }
+        }
+
+        const actualDx = p.x - oldX;
+        if (Math.abs(actualDx) > 0.01) {
+          p.walkPhase += Math.abs(actualDx) * 0.055;
+          if (p.usingJack) state.palletJack.wheelAngle += actualDx * 0.14;
+          if (p.drivingForklift) {
+            if (!f.carriedPallet) f.facing = p.facing;
+            f.wheelAngle += actualDx * 0.10;
+          }
+        }
+
         const rawPlayerAx = clamp((p.vx - prevPlayerVx) / Math.max(dt, 0.01), -600, 600);
 
         // Sync Forklift
@@ -2715,11 +2856,11 @@
           p.carriedPallet.vx = p.vx;
           p.carriedPallet.ax = 0;
         } else if (p.heldBox) {
-          p.heldBox.x = p.x + p.facing * 34;
-          p.heldBox.y = p.y - 12 + (p.hasTarget ? Math.sin(p.walkPhase * 2) * 2 : 0);
+          p.heldBox.x = p.x + p.facing * 32;
+          p.heldBox.y = p.y - 10 + (p.hasTarget ? Math.sin(p.walkPhase * 2) * 2 : 0);
         }
 
-        // Sync Pallet Jack & its carried pallet smoothly
+        // Sync Pallet Jack & its carried pallet
         if (p.usingJack) {
           state.palletJack.x = clamp(p.x + p.jackAttachSide * state.palletJack.followOffset, 74, WORLD_W - 74);
           state.palletJack.vx = p.vx;
@@ -2737,7 +2878,7 @@
           state.palletJack.ax *= 0.8;
         }
 
-        // Zero velocities on stationary floor/shelf pallets, then run 2D stack physics on ALL pallets & jack!
+        // Run 2D stack physics on all pallets & bare Pallet Jack
         for (const pl of state.pallets) {
           if (pl.location === 'FLOOR' || pl.location === 'SHELF') {
             pl.vx = 0;
@@ -2761,7 +2902,7 @@
           dt
         );
 
-        // Smooth camera follow on narrow screens
+        // Smooth camera follow on narrow phone screens
         if (state.viewW < WORLD_W) {
           if (!state.camManualOverride) {
             const focusX = p.usingJack ? (p.x + state.palletJack.x) * 0.5 : p.x;
@@ -2776,53 +2917,69 @@
         if (state.shiftTimeLeft <= 0) endShift();
       }
 
-      // ─── Canvas Rendering ──────────────────────────────────────────────────
+      // ─── Upgraded Procedural Sprite Rendering ──────────────────────────────
       function getCanvasPalette() {
         const isLight = document.documentElement.classList.contains('light');
         return isLight ? {
-          wall: '#eef2f7',
-          beam: '#dce4ef',
-          floor: '#cbd5e1',
-          floorLine: '#94a3b8',
-          text: '#1e293b',
+          wallTop: '#e6edf6',
+          wallBot: '#dce5f2',
+          rib: 'rgba(148, 163, 184, 0.25)',
+          beam: '#cbd5e1',
+          truss: '#94a3b8',
+          lampGlow: 'rgba(254, 240, 138, 0.16)',
+          floorTop: '#cbd5e1',
+          floorBot: '#94a3b8',
+          floorLine: '#64748b',
+          doorBg: '#cbd5e1',
+          doorSlats: '#94a3b8',
+          text: '#0f172a',
           mutedText: '#475569',
-          shelfFrame: '#64748b',
-          shelfDeck: '#475569',
-          slotEmpty: 'rgba(37, 99, 235, 0.12)',
-          slotEmptyHighlight: 'rgba(37, 99, 235, 0.26)',
+          rackUpright: '#1d4ed8',
+          rackBeam: '#ea580c',
+          rackBeamHigh: '#d97706',
+          slotEmpty: 'rgba(37, 99, 235, 0.10)',
+          slotEmptyHighlight: 'rgba(37, 99, 235, 0.22)',
           slotBorder: 'rgba(37, 99, 235, 0.45)',
-          slotForkliftBg: 'rgba(245, 158, 11, 0.16)',
-          slotForkliftBorder: 'rgba(217, 119, 6, 0.70)',
+          slotForkliftBg: 'rgba(245, 158, 11, 0.14)',
+          slotForkliftBorder: 'rgba(217, 119, 6, 0.72)',
           inboundBg: 'rgba(37, 99, 235, 0.08)',
           inboundTitle: '#1d4ed8',
           outboundBg: 'rgba(16, 185, 129, 0.10)',
           outboundTitle: '#047857',
-          boardBg: '#dbe4f0',
-          boardBorder: '#94a3b8',
+          boardBg: '#c49a6c',
+          boardFrame: '#6b4423',
           bubbleBg: 'rgba(255, 255, 255, 0.96)',
           bubbleBorder: '#2563eb',
           bubbleText: '#0f172a',
         } : {
-          wall: '#141a24',
-          beam: '#1c2433',
-          floor: '#252c38',
-          floorLine: '#3f4b5e',
-          text: '#e6edf7',
+          wallTop: '#111824',
+          wallBot: '#182132',
+          rib: 'rgba(148, 163, 184, 0.06)',
+          beam: '#1f2b3d',
+          truss: '#2c3c54',
+          lampGlow: 'rgba(253, 224, 71, 0.08)',
+          floorTop: '#262f3e',
+          floorBot: '#1c232e',
+          floorLine: '#475569',
+          doorBg: '#1b2433',
+          doorSlats: '#273449',
+          text: '#e8effa',
           mutedText: '#94a3b8',
-          shelfFrame: '#4a5568',
-          shelfDeck: '#64748b',
-          slotEmpty: 'rgba(56, 189, 248, 0.12)',
-          slotEmptyHighlight: 'rgba(56, 189, 248, 0.26)',
+          rackUpright: '#2563eb',
+          rackBeam: '#ea580c',
+          rackBeamHigh: '#f59e0b',
+          slotEmpty: 'rgba(56, 189, 248, 0.10)',
+          slotEmptyHighlight: 'rgba(56, 189, 248, 0.24)',
           slotBorder: 'rgba(96, 165, 250, 0.45)',
-          slotForkliftBg: 'rgba(245, 158, 11, 0.15)',
-          slotForkliftBorder: 'rgba(251, 191, 36, 0.65)',
-          inboundBg: 'rgba(59, 130, 246, 0.14)',
+          slotForkliftBg: 'rgba(245, 158, 11, 0.14)',
+          slotForkliftBorder: 'rgba(251, 191, 36, 0.68)',
+          inboundBg: 'rgba(59, 130, 246, 0.12)',
           inboundTitle: '#93c5fd',
-          outboundBg: 'rgba(16, 185, 129, 0.14)',
+          outboundBg: 'rgba(16, 185, 129, 0.12)',
           outboundTitle: '#6ee7b7',
-          boardBg: '#1e2736',
-          boardBorder: '#3b4a63',
-          bubbleBg: 'rgba(15, 23, 42, 0.94)',
+          boardBg: '#8c6239',
+          boardFrame: '#4a3119',
+          bubbleBg: 'rgba(15, 23, 42, 0.95)',
           bubbleBorder: '#38bdf8',
           bubbleText: '#f8fafc',
         };
@@ -2834,12 +2991,115 @@
         else ctx.rect(x, y, w, h);
       }
 
+      function drawWarehouseBackdrop(pal) {
+        // Wall vertical gradient
+        const wg = ctx.createLinearGradient(0, 0, 0, FLOOR_Y);
+        wg.addColorStop(0, pal.wallTop);
+        wg.addColorStop(1, pal.wallBot);
+        ctx.fillStyle = wg;
+        ctx.fillRect(0, 0, WORLD_W, FLOOR_Y);
+
+        // Corrugated steel wall ribs
+        ctx.fillStyle = pal.rib;
+        for (let x = 0; x < WORLD_W; x += 28) {
+          ctx.fillRect(x, 42, 4, FLOOR_Y - 42);
+        }
+
+        // Steel roof girder & support columns
+        ctx.fillStyle = pal.beam;
+        ctx.fillRect(0, 34, WORLD_W, 14);
+        for (let px = 36; px < WORLD_W; px += 236) {
+          ctx.fillRect(px, 34, 16, FLOOR_Y - 34);
+          ctx.fillStyle = pal.truss;
+          ctx.fillRect(px + 2, 34, 3, FLOOR_Y - 34);
+          ctx.fillStyle = pal.beam;
+        }
+
+        // Industrial overhead pendant lamps + soft light cones
+        for (let lx = 154; lx < WORLD_W; lx += 236) {
+          const lg = ctx.createLinearGradient(lx, 56, lx, FLOOR_Y);
+          lg.addColorStop(0, pal.lampGlow);
+          lg.addColorStop(1, 'rgba(253, 224, 71, 0)');
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.moveTo(lx - 18, 56);
+          ctx.lineTo(lx + 18, 56);
+          ctx.lineTo(lx + 115, FLOOR_Y);
+          ctx.lineTo(lx - 115, FLOOR_Y);
+          ctx.closePath();
+          ctx.fill();
+
+          // Lamp shade & glowing bulb
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(lx - 2, 46, 4, 8);
+          ctx.beginPath();
+          ctx.moveTo(lx - 20, 62);
+          ctx.lineTo(lx - 10, 52);
+          ctx.lineTo(lx + 10, 52);
+          ctx.lineTo(lx + 20, 62);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(lx - 12, 62, 24, 3);
+        }
+
+        // Roll-up bay door silhouettes behind Inbound & Outbound
+        drawBayDoor(INBOUND_ZONE.x + 22, 200, INBOUND_ZONE.w - 44, FLOOR_Y - 200, pal);
+        drawBayDoor(OUTBOUND_ZONE.x + 28, 200, OUTBOUND_ZONE.w - 56, FLOOR_Y - 200, pal);
+
+        // Concrete warehouse floor with expansion joints
+        const fg = ctx.createLinearGradient(0, FLOOR_Y, 0, WORLD_H + 120);
+        fg.addColorStop(0, pal.floorTop);
+        fg.addColorStop(1, pal.floorBot);
+        ctx.fillStyle = fg;
+        ctx.fillRect(0, FLOOR_Y, WORLD_W, WORLD_H - FLOOR_Y + 200);
+        ctx.fillStyle = pal.floorLine;
+        ctx.fillRect(0, FLOOR_Y, WORLD_W, 4);
+        ctx.fillStyle = 'rgba(0,0,0,0.12)';
+        for (let fx = 120; fx < WORLD_W; fx += 160) {
+          ctx.fillRect(fx, FLOOR_Y + 4, 2, 56);
+        }
+      }
+
+      function drawBayDoor(x, y, w, h, pal) {
+        ctx.fillStyle = pal.doorBg;
+        drawRoundRect(x, y, w, h, 4);
+        ctx.fill();
+        ctx.fillStyle = pal.doorSlats;
+        for (let sy = y + 18; sy < y + h - 8; sy += 20) {
+          ctx.fillRect(x + 4, sy, w - 8, 3);
+        }
+        ctx.strokeStyle = pal.truss;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x, y, w, h);
+      }
+
+      function drawHazardStrip(x, y, w, h, c1, c2) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.clip();
+        ctx.fillStyle = c1;
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = c2;
+        for (let sx = x - h; sx < x + w + h; sx += 18) {
+          ctx.beginPath();
+          ctx.moveTo(sx, y + h);
+          ctx.lineTo(sx + 9, y + h);
+          ctx.lineTo(sx + 9 + h, y);
+          ctx.lineTo(sx + h, y);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       function draw() {
         const rect = canvasWrap.getBoundingClientRect();
         const pal = getCanvasPalette();
         ctx.clearRect(0, 0, rect.width, rect.height);
 
-        ctx.fillStyle = pal.wall;
+        ctx.fillStyle = pal.wallTop;
         ctx.fillRect(0, 0, rect.width, rect.height);
 
         ctx.save();
@@ -2847,35 +3107,24 @@
         ctx.scale(state.viewScale, state.viewScale);
         ctx.translate(-state.camX, 0);
 
-        // Background structural beams
-        ctx.fillStyle = pal.beam;
-        for (let px = 40; px < WORLD_W; px += 220) {
-          ctx.fillRect(px, 0, 14, FLOOR_Y);
-        }
-        ctx.fillRect(0, 44, WORLD_W, 12);
+        drawWarehouseBackdrop(pal);
 
-        // Floor
-        ctx.fillStyle = pal.floor;
-        ctx.fillRect(0, FLOOR_Y, WORLD_W, WORLD_H - FLOOR_Y + 200);
-        ctx.fillStyle = pal.floorLine;
-        ctx.fillRect(0, FLOOR_Y, WORLD_W, 4);
-
-        // Inbound Dock Zone (turns urgent red tint when deliveries are waiting!)
+        // Inbound Dock Zone
         const hasWait = state.waitingDeliveries > 0;
-        ctx.fillStyle = hasWait ? 'rgba(239, 68, 68, 0.18)' : pal.inboundBg;
+        ctx.fillStyle = hasWait ? 'rgba(239, 68, 68, 0.16)' : pal.inboundBg;
         drawRoundRect(INBOUND_ZONE.x, INBOUND_ZONE.y, INBOUND_ZONE.w, INBOUND_ZONE.h, 10);
         ctx.fill();
         if (hasWait) {
-          ctx.strokeStyle = 'rgba(239, 68, 68, 0.75)';
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.78)';
           ctx.lineWidth = 2;
           ctx.stroke();
         }
+        drawHazardStrip(INBOUND_ZONE.x + 8, FLOOR_Y - 6, INBOUND_ZONE.w - 16, 6, '#1e3a8a', '#60a5fa');
         ctx.fillStyle = hasWait ? '#f87171' : pal.inboundTitle;
         ctx.font = 'bold 14px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('INBOUND DOCK', INBOUND_ZONE.x + INBOUND_ZONE.w * 0.5, INBOUND_ZONE.y + 24);
 
-        // Next truck countdown or pulsing DELIVERY WAITING banner!
         if (hasWait) {
           const pulse = 0.72 + Math.sin(state.clockPulse * 7) * 0.28;
           ctx.save();
@@ -2895,10 +3144,10 @@
           ctx.fillText(`Next truck: ${Math.ceil(state.autoDeliveryTimer)}s`, INBOUND_ZONE.x + INBOUND_ZONE.w * 0.5, INBOUND_ZONE.y + 42);
         }
 
-        // Upgradeable Storage Rack
+        // Upgradeable Pallet Storage Rack
         drawStorageRack(pal);
 
-        // Invoice Dispatch Board
+        // Invoice Corkboard
         drawInvoiceBoard(pal);
 
         // Outbound Lane
@@ -2908,21 +3157,20 @@
         drawRoundRect(OUTBOUND_ZONE.x, OUTBOUND_ZONE.y, OUTBOUND_ZONE.w, OUTBOUND_ZONE.h, 10);
         ctx.fill();
         if (carryingBox) {
-          ctx.strokeStyle = 'rgba(52, 211, 153, 0.60)';
+          ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
           ctx.lineWidth = 2;
           ctx.stroke();
         }
+        drawHazardStrip(OUTBOUND_ZONE.x + 10, FLOOR_Y - 6, OUTBOUND_ZONE.w - 20, 6, '#065f46', '#34d399');
         ctx.fillStyle = pal.outboundTitle;
         ctx.font = 'bold 14px system-ui, sans-serif';
         ctx.fillText('OUTBOUND LANE', OUTBOUND_ZONE.x + OUTBOUND_ZONE.w * 0.5, OUTBOUND_ZONE.y + 24);
         ctx.font = '12px system-ui, sans-serif';
         ctx.fillText('Drop picked boxes here', OUTBOUND_ZONE.x + OUTBOUND_ZONE.w * 0.5, OUTBOUND_ZONE.y + 44);
-        ctx.fillStyle = '#22c55e';
-        ctx.fillRect(OUTBOUND_ZONE.x + 14, FLOOR_Y - 6, OUTBOUND_ZONE.w - 28, 6);
 
         OUTBOUND_SLOTS.forEach((s, idx) => {
           if (!state.outboundBoxes[idx]) {
-            ctx.strokeStyle = 'rgba(52, 211, 153, 0.25)';
+            ctx.strokeStyle = 'rgba(52, 211, 153, 0.28)';
             ctx.lineWidth = 1.5;
             drawRoundRect(s.x - 28, s.y - 22, 56, 44, 5);
             ctx.stroke();
@@ -2936,43 +3184,40 @@
           ctx.fill();
         }
 
-        // Pallet Jack
-        drawPalletJack(pal);
-
-        // All non-forklift pallets (floor, jack, shelved, carried)
+        // 1. Non-forklift pallets
         for (const pl of state.pallets) {
           if (pl.location !== 'FORKLIFT') drawPallet(pl, pal);
         }
 
-        // Forklift (plus its carried pallet if any)
+        // 2. Forklift (plus carried pallet if any)
         if (state.ownsForklift) {
           drawForklift(pal);
           if (state.forklift.carriedPallet) drawPallet(state.forklift.carriedPallet, pal);
         }
 
-        // All boxes (non-carried first)
+        // 3. All non-carried boxes
         const activeCarriedBox = getActiveCarriedBox();
         for (const b of state.boxes) {
           if (b !== activeCarriedBox) drawBox(b);
         }
 
-        // Worker
+        // 4. Worker + held box
         if (!state.player.drivingForklift) drawPlayer(pal);
-
-        // Active carried box on top
         if (activeCarriedBox) drawBox(activeCarriedBox);
 
-        // Overhead Pick-Order Bubble
+        // 5. ALWAYS ON TOP LAYER: Pallet Jack so it never gets hidden behind boxes/pallets/forklift!
+        drawPalletJack(pal);
+
+        // 6. Overhead Pick-Order Bubble & Floating Text Popups
         drawOverheadPickBubble(pal);
 
-        // Floating popups
         for (const fl of state.floaters) {
           ctx.save();
           ctx.globalAlpha = clamp(fl.life / fl.maxLife, 0, 1);
           ctx.font = 'bold 14px system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.lineWidth = 3;
-          ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+          ctx.strokeStyle = 'rgba(0,0,0,0.78)';
           ctx.strokeText(fl.text, fl.x, fl.y);
           ctx.fillStyle = fl.color;
           ctx.fillText(fl.text, fl.x, fl.y);
@@ -2981,9 +3226,8 @@
 
         ctx.restore();
 
-        // Off-screen indicators on narrow phone screens
+        // Off-screen mobile cues
         if (state.viewW < WORLD_W) {
-          // Left alert if a delivery is waiting off-screen in Inbound!
           if (state.waitingDeliveries > 0) {
             const inboundRightScreen = (INBOUND_ZONE.x + INBOUND_ZONE.w - state.camX) * state.viewScale + state.viewOffsetX;
             if (inboundRightScreen < 30) {
@@ -3000,7 +3244,6 @@
               ctx.restore();
             }
           }
-          // Right alert for unassigned rush invoices
           if (!getActiveOrder() && state.orders.length > 0) {
             const boardScreenX = (INVOICE_BOARD.x - state.camX) * state.viewScale + state.viewOffsetX;
             if (boardScreenX > rect.width - 20) {
@@ -3022,12 +3265,12 @@
 
       function drawBalanceMeter(cx, cy, offset, maxTilt) {
         const barW = 66;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
         drawRoundRect(cx - barW * 0.5, cy - 3.5, barW, 7, 3.5);
         ctx.fill();
         ctx.fillStyle = 'rgba(255,255,255,0.35)';
         ctx.fillRect(cx - 1, cy - 3.5, 2, 7);
-        const danger = Math.max(Math.abs(offset), maxTilt / 0.34);
+        const danger = Math.max(Math.abs(offset), maxTilt / 0.40);
         ctx.fillStyle = danger > 0.72 ? '#ef4444' : (danger > 0.42 ? '#fbbf24' : '#22c55e');
         const dotX = cx + clamp(offset, -1, 1) * (barW * 0.5 - 4);
         ctx.beginPath();
@@ -3035,6 +3278,7 @@
         ctx.fill();
       }
 
+      // Upgraded Timber Pallet Sprite
       function drawPallet(pl, pal) {
         const boxes = getBoxesOnPallet(pl);
         const isEmpty = boxes.length === 0;
@@ -3044,9 +3288,16 @@
         ctx.save();
         ctx.translate(pl.x, pl.y);
 
+        // Ground contact shadow
+        if (pl.location === 'FLOOR' || pl.location === 'JACK') {
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          drawRoundRect(-PALLET_W * 0.5 + 3, PALLET_H * 0.5 + pl.liftY - 2, PALLET_W - 6, 5, 2);
+          ctx.fill();
+        }
+
         // Drop guide above pallet when holding a box
         if (carryingBox && pl.location !== 'CARRIED' && pl.location !== 'FORKLIFT') {
-          ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.50)';
           ctx.lineWidth = 1.5;
           ctx.setLineDash([4, 4]);
           drawRoundRect(-PALLET_W * 0.5, -PALLET_H * 0.5 - 44, PALLET_W, 44, 5);
@@ -3054,95 +3305,147 @@
           ctx.setLineDash([]);
         }
 
-        // Top wooden deck
-        ctx.fillStyle = pl.location === 'CARRIED' ? '#b47b3e' : '#8b5a2b';
-        drawRoundRect(-PALLET_W * 0.5, -PALLET_H * 0.5, PALLET_W, 7, 2);
+        // Bottom stringer blocks (3 sturdy timber blocks)
+        ctx.fillStyle = '#5c3818';
+        ctx.fillRect(-PALLET_W * 0.5 + 4, 0, 16, PALLET_H * 0.5);
+        ctx.fillRect(-8, 0, 16, PALLET_H * 0.5);
+        ctx.fillRect(PALLET_W * 0.5 - 20, 0, 16, PALLET_H * 0.5);
+        // Bottom tie board
+        ctx.fillStyle = '#714720';
+        ctx.fillRect(-PALLET_W * 0.5 + 2, PALLET_H * 0.5 - 2.5, PALLET_W - 4, 2.5);
+
+        // Top timber deck slats with wood-grain bevel
+        ctx.fillStyle = pl.location === 'CARRIED' ? '#c28b4e' : '#a46c35';
+        drawRoundRect(-PALLET_W * 0.5, -PALLET_H * 0.5, PALLET_W, 7.5, 2);
         ctx.fill();
+        ctx.fillStyle = 'rgba(255,235,205,0.28)';
+        ctx.fillRect(-PALLET_W * 0.5 + 2, -PALLET_H * 0.5 + 1, PALLET_W - 4, 2);
 
-        // Bottom runner blocks
-        ctx.fillStyle = '#5c3a1b';
-        ctx.fillRect(-PALLET_W * 0.5 + 6, 0, 14, PALLET_H * 0.5);
-        ctx.fillRect(-7, 0, 14, PALLET_H * 0.5);
-        ctx.fillRect(PALLET_W * 0.5 - 20, 0, 14, PALLET_H * 0.5);
+        // Nail rivets on top plank
+        ctx.fillStyle = '#3b2410';
+        [-PALLET_W * 0.5 + 12, 0, PALLET_W * 0.5 - 12].forEach(nx => {
+          ctx.fillRect(nx - 1, -PALLET_H * 0.5 + 3, 2, 2);
+        });
 
-        // Balance gauge & height readout (for non-shelved, non-carried pallets)
+        // Balance gauge & height readout
         if (pl.location === 'FLOOR' || pl.location === 'JACK' || pl.location === 'FORKLIFT') {
           if (!isEmpty) {
-            drawBalanceMeter(0, PALLET_H * 0.5 + 8, pl.balanceOffset, pl.maxTilt);
+            drawBalanceMeter(0, PALLET_H * 0.5 + 9, pl.balanceOffset, pl.maxTilt);
             const tooTallStd = env.totalHeight > RACK_TIER_CLEAR_H[0];
             ctx.fillStyle = tooTallStd ? '#fbbf24' : pal.text;
             ctx.font = 'bold 10px monospace';
             ctx.textAlign = 'center';
             ctx.fillText(
               `P#${pl.id} ${env.boxCount}bx · ${env.totalHeight}px${tooTallStd ? ' (T3)' : ''}`,
-              0, PALLET_H * 0.5 + 24
+              0, PALLET_H * 0.5 + 25
             );
           } else if (pl.location === 'FLOOR') {
             ctx.fillStyle = pal.mutedText;
             ctx.font = 'bold 10px system-ui, sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText('Empty Pallet', 0, PALLET_H * 0.5 + 14);
+            ctx.fillText('Empty Pallet', 0, PALLET_H * 0.5 + 15);
           }
         }
         ctx.restore();
       }
 
+      // Upgraded Hydraulic Pallet Jack Sprite (Always Rendered on Top Layer!)
       function drawPalletJack(pal) {
         const j = state.palletJack;
         const active = state.player.usingJack;
         const directBoxes = getBoxesOnJackDirect();
+        const hasPallet = Boolean(j.carriedPallet);
 
         ctx.save();
         ctx.translate(j.x, j.y);
 
         const handleSide = -state.player.jackAttachSide;
-        const hx = handleSide * 52;
+        const hx = handleSide * 50;
 
-        ctx.fillStyle = active ? '#38bdf8' : '#ea580c';
-        drawRoundRect(-JACK_FORK_W * 0.5, -2, JACK_FORK_W, 7, 2);
+        // Subtle shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        drawRoundRect(-JACK_FORK_W * 0.5, 9, JACK_FORK_W, 4, 2);
         ctx.fill();
 
-        ctx.fillStyle = active ? '#0284c7' : '#c2410c';
-        drawRoundRect(hx - 7, -26, 14, 28, 3);
+        // Low-profile tapered steel forks (slightly translucent if slid inside a pallet so both are clear!)
+        ctx.save();
+        if (hasPallet) ctx.globalAlpha = 0.88;
+        const forkGrad = ctx.createLinearGradient(0, -3, 0, 6);
+        forkGrad.addColorStop(0, active ? '#38bdf8' : '#fb923c');
+        forkGrad.addColorStop(1, active ? '#0284c7' : '#c2410c');
+        ctx.fillStyle = forkGrad;
+        drawRoundRect(-JACK_FORK_W * 0.5, -2.5, JACK_FORK_W, 7.5, 2.5);
         ctx.fill();
-
-        ctx.strokeStyle = active ? '#7dd3fc' : '#94a3b8';
-        ctx.lineWidth = 3.5;
-        ctx.beginPath();
-        ctx.moveTo(hx, -22);
-        ctx.lineTo(hx + handleSide * 9, -52);
+        ctx.strokeStyle = active ? '#e0f2fe' : '#431407';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
-        ctx.fillStyle = '#1e293b';
-        drawRoundRect(hx + handleSide * 9 - 8, -58, 16, 7, 3);
-        ctx.fill();
 
-        [-40, 40].forEach(wx => {
+        // Tapered fork tip highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillRect(-JACK_FORK_W * 0.5 + 4, -1.5, JACK_FORK_W - 8, 2);
+        ctx.restore();
+
+        // Hydraulic pump cylinder & housing (always crisp & unmistakable on top!)
+        ctx.fillStyle = active ? '#0369a1' : '#9a3412';
+        drawRoundRect(hx - 9, -28, 18, 30, 3);
+        ctx.fill();
+        ctx.strokeStyle = active ? '#7dd3fc' : '#fed7aa';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        // Glossy hydraulic chrome rod
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(hx - 3, -34, 6, 10);
+
+        // Angled tiller steering shaft
+        ctx.strokeStyle = active ? '#38bdf8' : '#cbd5e1';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(hx, -28);
+        ctx.lineTo(hx + handleSide * 10, -56);
+        ctx.stroke();
+
+        // Ergonomic loop grip + red release trigger
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 3.5;
+        drawRoundRect(hx + handleSide * 10 - 9, -64, 18, 10, 4);
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(hx + handleSide * 10 - 4, -56, 8, 3);
+
+        // Load rollers + steer wheel
+        [-42, 42].forEach(wx => {
           ctx.save();
           ctx.translate(wx, 7);
           ctx.rotate(j.wheelAngle);
           ctx.fillStyle = '#0f172a';
           ctx.beginPath();
-          ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+          ctx.arc(0, 0, 6, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = '#94a3b8';
-          ctx.lineWidth = 1.5;
+          ctx.fillStyle = active ? '#38bdf8' : '#f97316';
           ctx.beginPath();
-          ctx.moveTo(-3.5, 0);
-          ctx.lineTo(3.5, 0);
+          ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(-4, 0);
+          ctx.lineTo(4, 0);
           ctx.stroke();
           ctx.restore();
         });
 
-        if (!j.carriedPallet) {
-          if (directBoxes.length > 0) drawBalanceMeter(0, 19, j.balanceOffset, j.maxTilt);
-          ctx.fillStyle = active ? '#38bdf8' : pal.mutedText;
-          ctx.font = 'bold 10px system-ui, sans-serif';
+        if (!hasPallet) {
+          if (directBoxes.length > 0) drawBalanceMeter(0, 20, j.balanceOffset, j.maxTilt);
+          ctx.fillStyle = active ? '#38bdf8' : pal.text;
+          ctx.font = 'bold 10.5px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(active ? 'Jack [ACTIVE]' : 'Pallet Jack', 0, directBoxes.length > 0 ? 33 : 23);
+          ctx.fillText(active ? 'Jack [ACTIVE]' : 'Pallet Jack', 0, directBoxes.length > 0 ? 34 : 24);
         }
         ctx.restore();
       }
 
+      // Upgraded Industrial Teardrop Pallet Rack Sprite
       function drawStorageRack(pal) {
         const tiers = getRackTierCount();
         const cols = getRackColumnCount();
@@ -3151,20 +3454,46 @@
         const rackTopY = RACK_TIER_DECK_YS[tiers - 1] - topClear - 10;
         const rackH = FLOOR_Y - rackTopY;
 
-        // Steel uprights & top header beam
-        ctx.fillStyle = pal.shelfFrame;
-        ctx.fillRect(SHELF_X - halfW, rackTopY, 10, rackH);
-        ctx.fillRect(SHELF_X + halfW - 10, rackTopY, 10, rackH);
-        ctx.fillRect(SHELF_X - halfW, rackTopY, halfW * 2, 10);
+        // Subtle diagonal X-bracing behind rack uprights
+        ctx.strokeStyle = 'rgba(100, 116, 139, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(SHELF_X - halfW + 10, rackTopY + 10);
+        ctx.lineTo(SHELF_X + halfW - 10, FLOOR_Y - 10);
+        ctx.moveTo(SHELF_X + halfW - 10, rackTopY + 10);
+        ctx.lineTo(SHELF_X - halfW + 10, FLOOR_Y - 10);
+        ctx.stroke();
 
-        // Horizontal tier decks
-        for (let t = 0; t < tiers; t++) {
-          const deckY = RACK_TIER_DECK_YS[t];
-          ctx.fillStyle = t === 2 ? '#d97706' : pal.shelfDeck;
-          ctx.fillRect(SHELF_X - halfW, deckY, halfW * 2, 10);
+        // Industrial blue steel uprights with footplates
+        ctx.fillStyle = pal.rackUpright;
+        const postXs = cols === 2
+          ? [SHELF_X - halfW, SHELF_X - 4, SHELF_X + halfW - 10]
+          : [SHELF_X - halfW, SHELF_X - 66, SHELF_X + 58, SHELF_X + halfW - 10];
+        for (const px of postXs) {
+          ctx.fillRect(px, rackTopY, 9, rackH);
+          ctx.fillStyle = 'rgba(255,255,255,0.18)';
+          ctx.fillRect(px + 1, rackTopY, 2, rackH);
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(px - 2, FLOOR_Y - 4, 13, 4); // Base anchor plate
+          ctx.fillStyle = pal.rackUpright;
         }
 
-        // Rack title
+        // Top tie beam
+        ctx.fillStyle = pal.rackUpright;
+        ctx.fillRect(SHELF_X - halfW, rackTopY, halfW * 2, 9);
+
+        // Safety-orange horizontal load beams per tier
+        for (let t = 0; t < tiers; t++) {
+          const deckY = RACK_TIER_DECK_YS[t];
+          ctx.fillStyle = t === 2 ? pal.rackBeamHigh : pal.rackBeam;
+          ctx.fillRect(SHELF_X - halfW, deckY, halfW * 2, 10);
+          ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          ctx.fillRect(SHELF_X - halfW, deckY, halfW * 2, 2.5);
+          ctx.fillStyle = 'rgba(0,0,0,0.25)';
+          ctx.fillRect(SHELF_X - halfW, deckY + 8, halfW * 2, 2);
+        }
+
+        // Rack header badge
         ctx.fillStyle = pal.text;
         ctx.font = 'bold 13px system-ui, sans-serif';
         ctx.textAlign = 'center';
@@ -3184,7 +3513,6 @@
           const empty = occ === null;
           const isTier3 = b.tier === 3;
 
-          // Check if currently carried pallet fits this bay (show green vs red fit hint!)
           let fitOk = true;
           if (empty && carriedPl) {
             fitOk = checkPalletFitsSlot(carriedPl, i).ok &&
@@ -3193,14 +3521,14 @@
 
           if (empty) {
             if (carriedPl) {
-              ctx.fillStyle = fitOk ? 'rgba(34, 197, 94, 0.16)' : 'rgba(239, 68, 68, 0.14)';
+              ctx.fillStyle = fitOk ? 'rgba(34, 197, 94, 0.16)' : 'rgba(239, 68, 68, 0.15)';
             } else if (isTier3) {
               ctx.fillStyle = pal.slotForkliftBg;
             } else {
               ctx.fillStyle = carryingAny ? pal.slotEmptyHighlight : pal.slotEmpty;
             }
           } else {
-            ctx.fillStyle = 'rgba(100,116,139,0.08)';
+            ctx.fillStyle = 'rgba(100,116,139,0.06)';
           }
 
           drawRoundRect(b.cx - b.clearW * 0.5, b.topY + 4, b.clearW, b.clearH - 4, 6);
@@ -3214,7 +3542,6 @@
             ctx.stroke();
           }
 
-          // Helpful bay clearance & requirement label inside empty bays
           if (empty) {
             ctx.textAlign = 'center';
             ctx.font = 'bold 10px system-ui, sans-serif';
@@ -3227,17 +3554,23 @@
         }
       }
 
+      // Upgraded Counterbalanced Forklift Sprite
       function drawForklift(pal) {
         const f = state.forklift;
         const active = state.player.drivingForklift;
         ctx.save();
         ctx.translate(f.x, f.y);
 
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.32)';
+        drawRoundRect(-46, 22, 100, 6, 3);
+        ctx.fill();
+
         if (active) {
           ctx.strokeStyle = '#fbbf24';
           ctx.lineWidth = 2;
           ctx.setLineDash([4, 4]);
-          drawRoundRect(-56, -84, 118, 114, 12);
+          drawRoundRect(-56, -86, 118, 116, 12);
           ctx.stroke();
           ctx.setLineDash([]);
 
@@ -3254,52 +3587,109 @@
 
         ctx.scale(f.facing, 1);
 
-        const mastTop = -74 - f.forkHeight;
-        ctx.fillStyle = '#334155';
-        ctx.fillRect(22, mastTop, 8, 86 + f.forkHeight);
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(28, mastTop + 4, 4, 78 + f.forkHeight);
-
-        const forkY = 12 - f.forkHeight;
-        ctx.fillStyle = '#cbd5e1';
-        ctx.fillRect(28, forkY - 26, 6, 30);
-        ctx.fillRect(28, forkY, 54, 6);
-
-        ctx.fillStyle = active ? '#f59e0b' : '#d97706';
-        drawRoundRect(-44, -22, 68, 34, 6);
-        ctx.fill();
+        // Dual-stage hydraulic mast + glossy chrome lift cylinder
+        const mastTop = -76 - f.forkHeight;
         ctx.fillStyle = '#1e293b';
-        ctx.fillRect(-44, -10, 18, 14);
-
-        ctx.strokeStyle = '#1e293b';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(-34, -22);
-        ctx.lineTo(-30, -68);
-        ctx.lineTo(14, -68);
-        ctx.lineTo(20, -22);
-        ctx.stroke();
-
-        if (active) {
-          ctx.fillStyle = '#2563eb';
-          drawRoundRect(-16, -44, 20, 22, 5);
-          ctx.fill();
-          ctx.fillStyle = '#facc15';
-          ctx.fillRect(-16, -33, 20, 4);
-          ctx.fillStyle = '#f1d2b6';
-          drawRoundRect(-13, -61, 16, 16, 5);
-          ctx.fill();
-          ctx.fillStyle = '#f59e0b';
-          drawRoundRect(-15, -66, 20, 8, 4);
-          ctx.fill();
-        } else {
-          ctx.fillStyle = '#334155';
-          ctx.fillRect(-18, -32, 16, 10);
-          ctx.fillRect(-20, -46, 5, 16);
+        ctx.fillRect(21, mastTop, 9, 88 + f.forkHeight);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(25, mastTop + 6, 3.5, 76 + f.forkHeight);
+        // Lift chain links detail
+        ctx.fillStyle = '#64748b';
+        for (let cy = mastTop + 8; cy < 8; cy += 10) {
+          ctx.fillRect(22, cy, 2, 5);
         }
 
+        // Forged steel backrest & tapered forks
+        const forkY = 12 - f.forkHeight;
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(28, forkY - 28, 7, 34);
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.moveTo(30, forkY);
+        ctx.lineTo(84, forkY + 2);
+        ctx.lineTo(84, forkY + 6);
+        ctx.lineTo(30, forkY + 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sculpted yellow counterweight chassis
+        const bodyGrad = ctx.createLinearGradient(0, -24, 0, 14);
+        bodyGrad.addColorStop(0, active ? '#fbbf24' : '#f59e0b');
+        bodyGrad.addColorStop(1, active ? '#d97706' : '#b45309');
+        ctx.fillStyle = bodyGrad;
+        drawRoundRect(-46, -24, 70, 36, 8);
+        ctx.fill();
+        ctx.strokeStyle = '#451a03';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Rear cast-iron counterweight hazard stripe
+        drawHazardStrip(-44, -12, 18, 16, '#1e293b', '#facc15');
+
+        // Headlight
+        ctx.fillStyle = active ? '#fef08a' : '#cbd5e1';
+        drawRoundRect(20, -18, 5, 7, 2);
+        ctx.fill();
+
+        // Overhead ROPS Safety Roll Cage
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 4;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-34, -24);
+        ctx.lineTo(-29, -70);
+        ctx.lineTo(15, -70);
+        ctx.lineTo(20, -24);
+        ctx.stroke();
+
+        // Amber roof beacon light (flashes while driving!)
+        const beaconOn = active && Math.sin(state.clockPulse * 10) > 0;
+        ctx.fillStyle = beaconOn ? '#fef08a' : '#f59e0b';
+        drawRoundRect(-10, -78, 10, 8, 3);
+        ctx.fill();
+        if (beaconOn) {
+          ctx.fillStyle = 'rgba(254, 240, 138, 0.35)';
+          ctx.beginPath();
+          ctx.arc(-5, -74, 13, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Steering column
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(12, -24);
+        ctx.lineTo(6, -42);
+        ctx.stroke();
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(1, -44, 10, 3);
+
+        // Seated Operator inside cab
+        if (active) {
+          ctx.fillStyle = '#2563eb';
+          drawRoundRect(-17, -46, 20, 22, 5);
+          ctx.fill();
+          ctx.fillStyle = '#a3e635';
+          ctx.fillRect(-17, -36, 20, 4);
+          ctx.fillStyle = '#f1d2b6';
+          drawRoundRect(-13, -62, 15, 16, 5);
+          ctx.fill();
+          ctx.fillStyle = '#f59e0b';
+          drawRoundRect(-15, -67, 19, 8, 4);
+          ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(-2, -56, 3, 3);
+        } else {
+          ctx.fillStyle = '#1e293b';
+          drawRoundRect(-19, -34, 17, 10, 3);
+          ctx.fill();
+          drawRoundRect(-21, -48, 6, 18, 2);
+          ctx.fill();
+        }
+
+        // Treaded pneumatic tires with yellow hubs
         [-28, 12].forEach((wx, idx) => {
-          const r = idx === 0 ? 11 : 13;
+          const r = idx === 0 ? 11 : 13.5;
           ctx.save();
           ctx.translate(wx, 14);
           ctx.rotate(f.wheelAngle * f.facing);
@@ -3309,13 +3699,15 @@
           ctx.fill();
           ctx.fillStyle = '#f59e0b';
           ctx.beginPath();
-          ctx.arc(0, 0, 5, 0, Math.PI * 2);
+          ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = '#94a3b8';
+          ctx.strokeStyle = '#334155';
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.moveTo(-r + 3, 0);
           ctx.lineTo(r - 3, 0);
+          ctx.moveTo(0, -r + 3);
+          ctx.lineTo(0, r - 3);
           ctx.stroke();
           ctx.restore();
         });
@@ -3323,19 +3715,28 @@
         ctx.restore();
       }
 
+      // Upgraded Corkboard & Pinned Paper Invoice Sprites
       function drawInvoiceBoard(pal) {
-        ctx.fillStyle = pal.shelfFrame;
+        // Steel post + floor base
+        ctx.fillStyle = '#475569';
         ctx.fillRect(INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5 - 4, INVOICE_BOARD.y + INVOICE_BOARD.h, 8, FLOOR_Y - (INVOICE_BOARD.y + INVOICE_BOARD.h));
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5 - 16, FLOOR_Y - 4, 32, 4);
 
-        ctx.fillStyle = pal.boardBg;
-        ctx.strokeStyle = pal.boardBorder;
-        ctx.lineWidth = 2;
-        drawRoundRect(INVOICE_BOARD.x, INVOICE_BOARD.y, INVOICE_BOARD.w, INVOICE_BOARD.h, 10);
+        // Wooden frame & cork interior
+        ctx.fillStyle = pal.boardFrame;
+        drawRoundRect(INVOICE_BOARD.x - 4, INVOICE_BOARD.y - 4, INVOICE_BOARD.w + 8, INVOICE_BOARD.h + 8, 10);
         ctx.fill();
-        ctx.stroke();
+        ctx.fillStyle = pal.boardBg;
+        drawRoundRect(INVOICE_BOARD.x, INVOICE_BOARD.y, INVOICE_BOARD.w, INVOICE_BOARD.h, 7);
+        ctx.fill();
 
-        ctx.fillStyle = pal.text;
-        ctx.font = 'bold 12px system-ui, sans-serif';
+        // Top header strip
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        drawRoundRect(INVOICE_BOARD.x + 8, INVOICE_BOARD.y + 5, INVOICE_BOARD.w - 16, 18, 4);
+        ctx.fill();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 11px system-ui, sans-serif';
         ctx.textAlign = 'center';
         const headerTxt = state.orders.length === 0
           ? 'NO ORDERS YET'
@@ -3343,9 +3744,10 @@
         ctx.fillText(headerTxt, INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 18);
 
         if (state.orders.length === 0) {
-          ctx.fillStyle = pal.mutedText;
-          ctx.font = '11px system-ui, sans-serif';
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.font = 'bold 11px system-ui, sans-serif';
           ctx.fillText('Rack pallets now!', INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 66);
+          ctx.font = '10.5px system-ui, sans-serif';
           ctx.fillText('Rush order incoming...', INVOICE_BOARD.x + INVOICE_BOARD.w * 0.5, INVOICE_BOARD.y + 84);
         }
 
@@ -3359,6 +3761,11 @@
           ctx.save();
           ctx.translate(spot.x, spot.y + bobY);
 
+          // Drop shadow
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          drawRoundRect(-INVOICE_W * 0.5 + 3, -INVOICE_H * 0.5 + 3, INVOICE_W, INVOICE_H, 4);
+          ctx.fill();
+
           if (isActive) {
             ctx.strokeStyle = o.completing ? '#22c55e' : '#38bdf8';
             ctx.lineWidth = 3;
@@ -3366,28 +3773,40 @@
             ctx.stroke();
           }
 
-          ctx.fillStyle = o.completing ? '#dcfce7' : '#f8fafc';
-          ctx.strokeStyle = isActive ? '#0284c7' : '#94a3b8';
-          ctx.lineWidth = 1.5;
-          drawRoundRect(-INVOICE_W * 0.5, -INVOICE_H * 0.5, INVOICE_W, INVOICE_H, 5);
+          // Paper slip with tiny folded bottom-right corner
+          ctx.fillStyle = o.completing ? '#dcfce7' : '#fffdf7';
+          ctx.strokeStyle = isActive ? '#0284c7' : '#cbd5e1';
+          ctx.lineWidth = 1.2;
+          drawRoundRect(-INVOICE_W * 0.5, -INVOICE_H * 0.5, INVOICE_W, INVOICE_H, 4);
           ctx.fill();
           ctx.stroke();
 
-          ctx.fillStyle = isActive ? '#0284c7' : '#64748b';
-          drawRoundRect(-10, -INVOICE_H * 0.5 - 4, 20, 8, 2);
+          // Red pushpin / metallic clip at top
+          ctx.fillStyle = isActive ? '#0284c7' : '#dc2626';
+          ctx.beginPath();
+          ctx.arc(0, -INVOICE_H * 0.5 + 2, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.5)';
+          ctx.beginPath();
+          ctx.arc(-1.5, -INVOICE_H * 0.5 + 0.5, 1.5, 0, Math.PI * 2);
           ctx.fill();
 
+          // Payout
           ctx.fillStyle = '#15803d';
           ctx.font = 'bold 11.5px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(`+$${o.payout}`, 0, -INVOICE_H * 0.5 + 17);
+          ctx.fillText(`+$${o.payout}`, 0, -INVOICE_H * 0.5 + 18);
 
+          // Color-coded item checkboxes
           const startY = -INVOICE_H * 0.5 + 24;
           o.items.forEach((it, idx) => {
             const iy = startY + idx * 14;
             ctx.fillStyle = SKUS[it.sku].color;
             drawRoundRect(-INVOICE_W * 0.5 + 6, iy, 11, 11, 2);
             ctx.fill();
+            ctx.strokeStyle = SKUS[it.sku].border;
+            ctx.lineWidth = 1;
+            ctx.stroke();
 
             if (it.checked) {
               ctx.fillStyle = '#16a34a';
@@ -3395,7 +3814,7 @@
               ctx.textAlign = 'left';
               ctx.fillText('✓', -INVOICE_W * 0.5 + 21, iy + 10);
             } else {
-              ctx.fillStyle = '#cbd5e1';
+              ctx.fillStyle = '#94a3b8';
               ctx.fillRect(-INVOICE_W * 0.5 + 21, iy + 4, 21, 3);
             }
           });
@@ -3420,10 +3839,10 @@
         const itemCount = active.items.length;
         const cellW = 42;
         const padX = 12;
-        const bubbleW = Math.max(106, itemCount * cellW + padX * 2);
+        const bubbleW = Math.max(108, itemCount * cellW + padX * 2);
         const bubbleH = 54;
         const bx = clamp(p.x, bubbleW * 0.5 + 8, WORLD_W - bubbleW * 0.5 - 8);
-        const by = (p.drivingForklift ? state.forklift.y - 106 : p.y - 84) + bob;
+        const by = (p.drivingForklift ? state.forklift.y - 108 : p.y - 86) + bob;
 
         ctx.save();
         ctx.translate(bx, by);
@@ -3460,12 +3879,15 @@
           ctx.fillStyle = info.color;
           drawRoundRect(-17, -11, 34, 22, 4);
           ctx.fill();
+          ctx.strokeStyle = info.border;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
 
           ctx.fillStyle = '#ffffff';
           ctx.font = 'bold 10px system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.lineWidth = 2.5;
-          ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+          ctx.strokeStyle = 'rgba(0,0,0,0.78)';
           ctx.strokeText(info.code, 0, 4);
           ctx.fillText(info.code, 0, 4);
           ctx.restore();
@@ -3485,6 +3907,7 @@
         ctx.restore();
       }
 
+      // Upgraded Corrugated Crate Sprite (5-Step Green → Red Gradient!)
       function drawBox(b) {
         const info = SKUS[b.sku];
         const blocked = hasBoxAboveOnStack(b);
@@ -3492,47 +3915,86 @@
         const shakeX = b.shakeTimer > 0 ? Math.sin(b.shakeTimer * 55) * 4 : 0;
         const bw = b.w;
         const bh = b.h;
-        const isSmall = bh <= 32;
+        const isSmall = bh <= 30;
+        const isHeavy = b.weight >= 19;
         const rot = b.location === 'FALLING' ? b.angle : (b.renderTilt || 0);
 
         ctx.save();
         ctx.translate(b.x + shakeX, b.y);
         if (Math.abs(rot) > 0.005) ctx.rotate(rot);
 
-        const warningLean = (b.location === 'PALLET' || b.location === 'JACK') && Math.abs(b.tilt) > 0.18;
-        if (b.location === 'HELD' || b.location === 'FORKLIFT') ctx.fillStyle = '#fde047';
-        else if (checked) ctx.fillStyle = '#22c55e';
-        else if (warningLean) ctx.fillStyle = '#f97316';
-        else if (blocked) ctx.fillStyle = '#ef4444';
-        else if (b.isHeavyBonus) ctx.fillStyle = '#fbbf24';
-        else ctx.fillStyle = '#0f172a';
+        // Soft floor contact shadow
+        if (b.location === 'FLOOR' || b.location === 'OUTBOUND') {
+          ctx.fillStyle = 'rgba(0,0,0,0.26)';
+          drawRoundRect(-bw * 0.5 + 2, bh * 0.5 - 2, bw - 4, 4, 2);
+          ctx.fill();
+        }
+
+        // Outer border / status highlight
+        const warningLean = (b.location === 'PALLET' || b.location === 'JACK') && Math.abs(b.tilt) > 0.20;
+        let outlineColor = info.border;
+        if (b.location === 'HELD') outlineColor = '#fde047';
+        else if (checked) outlineColor = '#22c55e';
+        else if (warningLean) outlineColor = '#f97316';
+        else if (blocked) outlineColor = '#ef4444';
+
+        // 3D beveled gradient fill
+        const bg = ctx.createLinearGradient(0, -bh * 0.5, 0, bh * 0.5);
+        bg.addColorStop(0, info.light);
+        bg.addColorStop(0.22, info.color);
+        bg.addColorStop(1, info.dark);
+        ctx.fillStyle = bg;
         drawRoundRect(-bw * 0.5, -bh * 0.5, bw, bh, 4);
         ctx.fill();
 
-        ctx.fillStyle = b.isHeavyBonus ? info.heavyColor : info.color;
-        drawRoundRect(-bw * 0.5 + 2.5, -bh * 0.5 + 2.5, bw - 5, bh - 5, 2.5);
-        ctx.fill();
+        // Top packing tape seam
+        ctx.fillStyle = 'rgba(255,255,255,0.24)';
+        ctx.fillRect(-bw * 0.16, -bh * 0.5 + 1, bw * 0.32, isSmall ? 5 : 7);
 
-        ctx.fillStyle = 'rgba(255,255,255,0.16)';
-        ctx.fillRect(-bw * 0.5 + 2.5, -bh * 0.5 + 2.5, bw - 5, isSmall ? 4 : 6);
+        // Reinforced corner brackets on Heavy Orange & Red crates
+        if (isHeavy) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+          const c = 6;
+          ctx.fillRect(-bw * 0.5 + 2, -bh * 0.5 + 2, c, 2.5);
+          ctx.fillRect(-bw * 0.5 + 2, -bh * 0.5 + 2, 2.5, c);
+          ctx.fillRect(bw * 0.5 - c - 2, -bh * 0.5 + 2, c, 2.5);
+          ctx.fillRect(bw * 0.5 - 4.5, -bh * 0.5 + 2, 2.5, c);
+          ctx.fillRect(-bw * 0.5 + 2, bh * 0.5 - 4.5, c, 2.5);
+          ctx.fillRect(bw * 0.5 - c - 2, bh * 0.5 - 4.5, c, 2.5);
+        }
 
+        // Tiny shipping barcode sticker (top-left) on medium/large boxes
+        if (!isSmall) {
+          ctx.fillStyle = 'rgba(255,255,255,0.78)';
+          ctx.fillRect(-bw * 0.5 + 4, -bh * 0.5 + 4, 10, 6);
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(-bw * 0.5 + 5, -bh * 0.5 + 5, 1.5, 4);
+          ctx.fillRect(-bw * 0.5 + 8, -bh * 0.5 + 5, 1, 4);
+          ctx.fillRect(-bw * 0.5 + 10.5, -bh * 0.5 + 5, 2, 4);
+        }
+
+        // Crisp outline stroke
+        ctx.strokeStyle = outlineColor;
+        ctx.lineWidth = (b.location === 'HELD' || warningLean || checked || blocked) ? 2.5 : 1.6;
+        drawRoundRect(-bw * 0.5, -bh * 0.5, bw, bh, 4);
+        ctx.stroke();
+
+        // Weight & SKU stamp
         ctx.textAlign = 'center';
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = 'rgba(0,0,0,0.82)';
         ctx.fillStyle = '#ffffff';
-        const topTxt = `${info.code}${b.isHeavyBonus ? '★' : ''}`;
-        ctx.font = isSmall ? 'bold 9.5px system-ui, sans-serif' : 'bold 11px system-ui, sans-serif';
-        ctx.strokeText(topTxt, 0, isSmall ? -1.5 : -2);
-        ctx.fillText(topTxt, 0, isSmall ? -1.5 : -2);
+        ctx.font = isSmall ? 'bold 9px system-ui, sans-serif' : 'bold 11px system-ui, sans-serif';
+        ctx.strokeText(info.code, 0, isSmall ? -1 : -1.5);
+        ctx.fillText(info.code, 0, isSmall ? -1 : -1.5);
 
-        ctx.font = isSmall ? 'bold 9px monospace' : 'bold 10px monospace';
-        const wTxt = `${b.weight}kg`;
-        ctx.strokeText(wTxt, 0, isSmall ? 10 : 12);
-        ctx.fillText(wTxt, 0, isSmall ? 10 : 12);
+        ctx.font = isSmall ? 'bold 8.5px monospace' : 'bold 10px monospace';
+        ctx.strokeText(`${b.weight}kg`, 0, isSmall ? 9.5 : 12);
+        ctx.fillText(`${b.weight}kg`, 0, isSmall ? 9.5 : 12);
 
         if (blocked) {
-          ctx.fillStyle = 'rgba(0,0,0,0.25)';
-          drawRoundRect(-bw * 0.5 + 2.5, -bh * 0.5 + 2.5, bw - 5, bh - 5, 2.5);
+          ctx.fillStyle = 'rgba(0,0,0,0.22)';
+          drawRoundRect(-bw * 0.5 + 1, -bh * 0.5 + 1, bw - 2, bh - 2, 3);
           ctx.fill();
         }
 
@@ -3549,19 +4011,28 @@
         ctx.restore();
       }
 
+      // Upgraded Animated Warehouse Worker Sprite
       function drawPlayer(pal) {
         const p = state.player;
-        const bob = p.hasTarget ? Math.abs(Math.sin(p.walkPhase * 2)) * -4 : 0;
-        const legSwing = p.hasTarget ? Math.sin(p.walkPhase * 2) * 6 : 0;
+        const moving = Math.abs(p.vx) > 8;
+        const bob = moving ? Math.abs(Math.sin(p.walkPhase * 2)) * -3.5 : 0;
+        const legSwing = moving ? Math.sin(p.walkPhase * 2) * 7 : 0;
+        const armSwing = moving ? -Math.sin(p.walkPhase * 2) * 6 : 0;
 
         ctx.save();
         ctx.translate(p.x, p.y);
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.30)';
+        ctx.beginPath();
+        ctx.ellipse(0, 40, 18, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
 
         if (p.usingJack || p.carriedPallet) {
           ctx.strokeStyle = '#38bdf8';
           ctx.lineWidth = 2;
           ctx.setLineDash([4, 4]);
-          drawRoundRect(-25, -50, 50, 94, 10);
+          drawRoundRect(-24, -50, 48, 94, 10);
           ctx.stroke();
           ctx.setLineDash([]);
 
@@ -3571,30 +4042,81 @@
           ctx.fillText(p.carriedPallet ? 'Tap me: set pallet' : 'Tap me: release jack', 0, 54);
         }
 
-        ctx.fillStyle = '#1e293b';
-        drawRoundRect(-11 + legSwing, 22, 9, 18, 3);
-        ctx.fill();
-        drawRoundRect(2 - legSwing, 22, 9, 18, 3);
-        ctx.fill();
+        // Back arm
+        ctx.strokeStyle = '#1d4ed8';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, -4 + bob);
+        if (p.heldBox || p.carriedPallet) {
+          ctx.lineTo(p.facing * 20, -6 + bob);
+        } else if (p.usingJack) {
+          ctx.lineTo(p.jackAttachSide * 18, -12 + bob);
+        } else {
+          ctx.lineTo(-armSwing, 12 + bob);
+        }
+        ctx.stroke();
 
-        ctx.fillStyle = '#2563eb';
-        drawRoundRect(-17, -14 + bob, 34, 39, 7);
-        ctx.fill();
-        ctx.fillStyle = '#facc15';
-        ctx.fillRect(-17, 4 + bob, 34, 5);
-        ctx.fillRect(-17, 13 + bob, 34, 4);
+        // Jeans & Steel-Toe Work Boots
+        [-5, 5].forEach((lx, idx) => {
+          const swing = idx === 0 ? legSwing : -legSwing;
+          ctx.fillStyle = '#1e3a5f';
+          drawRoundRect(lx - 4 + swing * 0.6, 20, 8, 15, 3);
+          ctx.fill();
+          ctx.fillStyle = '#451a03';
+          drawRoundRect(lx - 5 + swing * 0.6 + (p.facing > 0 ? 1 : -2), 34, 11, 6, 2);
+          ctx.fill();
+        });
 
+        // Torso + High-Visibility Safety Vest
+        ctx.fillStyle = '#1d4ed8';
+        drawRoundRect(-14, -15 + bob, 28, 37, 7);
+        ctx.fill();
+        // Neon safety vest overlay
+        ctx.fillStyle = '#84cc16';
+        drawRoundRect(-13, -13 + bob, 26, 32, 5);
+        ctx.fill();
+        // Reflective silver/yellow stripes
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(-13, 3 + bob, 26, 4);
+        ctx.fillRect(-13, 11 + bob, 26, 3.5);
+        ctx.fillRect(-9, -13 + bob, 4, 27);
+        ctx.fillRect(5, -13 + bob, 4, 27);
+
+        // Head & Face
         ctx.fillStyle = '#f1d2b6';
-        drawRoundRect(-11, -38 + bob, 22, 22, 7);
+        drawRoundRect(-10, -37 + bob, 20, 21, 7);
         ctx.fill();
-
-        ctx.fillStyle = '#f59e0b';
-        drawRoundRect(-13, -44 + bob, 26, 11, 5);
-        ctx.fill();
-        ctx.fillRect(p.facing > 0 ? -4 : -16, -36 + bob, 20, 4);
-
+        // Eyes & smile
         ctx.fillStyle = '#0f172a';
-        ctx.fillRect(p.facing > 0 ? 4 : -8, -30 + bob, 4, 4);
+        ctx.fillRect(p.facing > 0 ? 3 : -7, -30 + bob, 3.5, 3.5);
+        ctx.fillStyle = '#7c2d12';
+        ctx.fillRect(p.facing > 0 ? 2 : -6, -22 + bob, 5, 1.5);
+
+        // Safety Hard Hat with curved dome & brim
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(0, -35 + bob, 12, Math.PI, 0);
+        ctx.fill();
+        ctx.fillStyle = '#d97706';
+        drawRoundRect(p.facing > 0 ? -11 : -16, -36 + bob, 27, 4, 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef3c7';
+        ctx.fillRect(-2, -45 + bob, 4, 5); // Hard-hat ridge emblem
+
+        // Front arm
+        ctx.strokeStyle = '#2563eb';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(0, -4 + bob);
+        if (p.heldBox || p.carriedPallet) {
+          ctx.lineTo(p.facing * 22, -4 + bob);
+        } else if (p.usingJack) {
+          ctx.lineTo(p.jackAttachSide * 20, -10 + bob);
+        } else {
+          ctx.lineTo(armSwing, 12 + bob);
+        }
+        ctx.stroke();
 
         ctx.restore();
       }
