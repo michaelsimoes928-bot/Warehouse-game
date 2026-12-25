@@ -56,6 +56,27 @@
     <main id="game-stage" class="relative bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden flex flex-col flex-1">
       <div id="canvas-wrap" class="relative w-full h-[390px] sm:h-[470px] md:h-[510px]">
         <canvas id="game-canvas" class="w-full h-full"></canvas>
+        <!-- Tap-Confirmation Callout (connected via canvas leader line to highlighted target) -->
+        <div id="confirm-popover" style="display:none; left:0; top:0; width:214px;" class="absolute z-20 rounded-xl bg-[var(--card)] border-2 border-[#38bdf8] shadow-xl p-2 select-none">
+          <div class="flex items-center justify-between gap-1.5 mb-1">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span id="confirm-swatch" class="w-3 h-3 rounded-xs shrink-0 border border-black/30" style="background:#38bdf8"></span>
+              <span id="confirm-title" class="text-xs font-bold text-[var(--foreground)] truncate">Target</span>
+            </div>
+            <button id="btn-confirm-cancel" type="button" aria-label="Cancel selection" class="w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold text-[var(--muted-foreground)] hover:text-[var(--foreground)] bg-[var(--secondary)] active:scale-95 shrink-0">
+              ✕
+            </button>
+          </div>
+          <div id="confirm-sub" class="text-[10.5px] text-[var(--muted-foreground)] mb-1.5 truncate"></div>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-confirm-ok" type="button" class="flex-1 min-h-[34px] px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition truncate">
+              ✓ Confirm
+            </button>
+            <button id="btn-confirm-next" type="button" style="display:none;" class="min-h-[34px] px-2 py-1.5 rounded-lg text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition shrink-0">
+              ↻ 1/2
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Quick-Zone Navigation + Legend -->
@@ -433,6 +454,7 @@
         activeOrderId: null,
         pendingAction: null,
         pendingTargetX: null,
+        confirmMenu: null,
         walkMarker: { visible: false, x: 0 },
         floaters: [],
 
@@ -450,6 +472,14 @@
       const canvas = document.getElementById('game-canvas');
       const canvasWrap = document.getElementById('canvas-wrap');
       const ctx = canvas.getContext('2d');
+
+      const confirmPopover = document.getElementById('confirm-popover');
+      const confirmSwatch = document.getElementById('confirm-swatch');
+      const confirmTitle = document.getElementById('confirm-title');
+      const confirmSub = document.getElementById('confirm-sub');
+      const btnConfirmOk = document.getElementById('btn-confirm-ok');
+      const btnConfirmNext = document.getElementById('btn-confirm-next');
+      const btnConfirmCancel = document.getElementById('btn-confirm-cancel');
 
       const elShift = document.getElementById('hud-shift');
       const elTime = document.getElementById('hud-time');
@@ -664,7 +694,8 @@
         const p = state.player;
         if (p.drivingForklift) {
           const paceMult = state.haulPace === 'slow' ? 0.55 : 1.0;
-          return Math.max(290, p.baseSpeed * 1.15) * paceMult;
+          const pushMult = state.forklift.isPushing ? 0.78 : 1.0;
+          return Math.max(290, p.baseSpeed * 1.15) * paceMult * pushMult;
         }
         if (p.usingJack) {
           const loadW = getBoxesOnJackDirect().reduce((s, b) => s + b.weight, 0) +
@@ -754,7 +785,8 @@
         const p = state.player;
         const obs = [];
 
-        // 1. Loose boxes resting on the floor (or outbound lane floor)
+        // 1. Loose boxes resting directly on the floor block movement
+        //    (Boxes stacked on pallets have location === 'PALLET' and do NOT block.)
         for (const b of state.boxes) {
           if (b.location === 'FLOOR') {
             obs.push({
@@ -766,66 +798,53 @@
           }
         }
 
-        // 2. Pallets resting on the floor (shelved pallets are recessed inside racks)
-        for (const pl of state.pallets) {
-          if (pl.location === 'FLOOR') {
-            obs.push({
-              key: `pallet_${pl.id}`,
-              label: `Pallet #${pl.id}`,
-              left: pl.x - PALLET_W * 0.5,
-              right: pl.x + PALLET_W * 0.5,
-            });
+        // 2. Floor pallets: do NOT block the player on foot, and for the Forklift
+        //    they are auto-equipped (empty forks) or pushed (loaded forks).
+        //    They still act as solid stops for the Pallet Jack so it lines up to lift them.
+        if (p.usingJack) {
+          for (const pl of state.pallets) {
+            if (pl.location === 'FLOOR') {
+              obs.push({
+                key: `pallet_${pl.id}`,
+                label: `Pallet #${pl.id}`,
+                left: pl.x - PALLET_W * 0.5,
+                right: pl.x + PALLET_W * 0.5,
+              });
+            }
           }
         }
 
-        // 3. Parked Pallet Jack (blocks on-foot worker; Forklift CAN pass it!)
-        if (!p.usingJack && !p.drivingForklift) {
-          const halfJ = state.palletJack.carriedPallet ? PALLET_W * 0.5 : JACK_HALF_W;
-          obs.push({
-            key: 'equipment_jack',
-            label: 'Pallet Jack',
-            left: state.palletJack.x - halfJ,
-            right: state.palletJack.x + halfJ,
-          });
-        }
-
-        // 4. Parked Forklift (blocks on-foot worker; Pallet Jack CAN pass it!)
-        if (state.ownsForklift && !p.drivingForklift && !p.usingJack) {
-          let left = state.forklift.x - FORKLIFT_HALF_W;
-          let right = state.forklift.x + FORKLIFT_HALF_W;
-          if (state.forklift.carriedPallet) {
-            const plX = state.forklift.x + state.forklift.palletSide * 56;
-            left = Math.min(left, plX - PALLET_W * 0.5);
-            right = Math.max(right, plX + PALLET_W * 0.5);
-          }
-          obs.push({
-            key: 'equipment_forklift',
-            label: 'Forklift',
-            left,
-            right,
-          });
-        }
-
+        // 3. Vehicles (Forklift) & Pallet Jack never block the player or each other.
         return obs;
       }
 
-      // Resolves horizontal movement from oldX to proposedX against all floor obstacles
-      function resolveFloorMovement(oldX, proposedX) {
-        if (Math.abs(proposedX - oldX) < 0.001) return { x: proposedX, hit: null };
-
-        const obstacles = getFloorObstacles();
-        const curSpan = getMoverSpanAt(oldX);
-        const dir = proposedX > oldX ? 1 : -1;
-        let resolvedX = proposedX;
-        let hitObs = null;
-
-        // Clean up any disengaging obstacle IDs we have fully separated from
+      function cleanupDisengagingIds(curSpan, obstacles) {
         for (const key of [...state.player.disengagingIds]) {
-          const match = obstacles.find(o => o.key === key);
-          if (!match || curSpan.right <= match.left - 2 || curSpan.left >= match.right + 2) {
+          let match = obstacles.find(o => o.key === key);
+          if (!match && key.startsWith('pallet_')) {
+            const pid = Number(key.slice(7));
+            const pl = state.pallets.find(x => x.id === pid && x.location === 'FLOOR');
+            if (pl) {
+              match = { left: pl.x - PALLET_W * 0.5, right: pl.x + PALLET_W * 0.5 };
+            }
+          }
+          if (!match || curSpan.right <= match.left - 4 || curSpan.left >= match.right + 4) {
             state.player.disengagingIds.delete(key);
           }
         }
+      }
+
+      // Resolves horizontal movement from oldX to proposedX against floor obstacles
+      function resolveFloorMovement(oldX, proposedX) {
+        const obstacles = getFloorObstacles();
+        const curSpan = getMoverSpanAt(oldX);
+        cleanupDisengagingIds(curSpan, obstacles);
+
+        if (Math.abs(proposedX - oldX) < 0.001) return { x: proposedX, hit: null };
+
+        const dir = proposedX > oldX ? 1 : -1;
+        let resolvedX = proposedX;
+        let hitObs = null;
 
         for (const o of obstacles) {
           if (state.player.disengagingIds.has(o.key)) continue;
@@ -861,6 +880,117 @@
         }
 
         return { x: resolvedX, hit: hitObs };
+      }
+
+      // Forklift contact with non-bay floor pallets:
+      // - Empty forks: running into a floor pallet automatically equips it on the forks.
+      // - Loaded forks: running into floor pallet(s) pushes them smoothly along the floor.
+      function resolveForkliftPalletContacts(oldX, proposedX, dt) {
+        const p = state.player;
+        const f = state.forklift;
+        f.isPushing = false;
+        if (!p.drivingForklift || Math.abs(proposedX - oldX) < 0.001) {
+          return { x: proposedX, equipped: null, pushed: 0, blocked: false };
+        }
+
+        const dir = proposedX > oldX ? 1 : -1;
+        const curSpan = getMoverSpanAt(oldX);
+        const nextSpan = getMoverSpanAt(proposedX);
+        const floorPallets = state.pallets.filter(
+          pl => pl.location === 'FLOOR' && !p.disengagingIds.has(`pallet_${pl.id}`)
+        );
+
+        // Case A: Empty forks -> auto-equip the first floor pallet we run into!
+        if (!f.carriedPallet) {
+          const ordered = [...floorPallets].sort((a, b) => (dir > 0 ? a.x - b.x : b.x - a.x));
+          const moverCenter = (curSpan.left + curSpan.right) * 0.5;
+          for (const pl of ordered) {
+            const plLeft = pl.x - PALLET_W * 0.5;
+            const plRight = pl.x + PALLET_W * 0.5;
+            const approaching = (dir > 0 && pl.x >= moverCenter - 12 && nextSpan.right >= plLeft - 2) ||
+                                (dir < 0 && pl.x <= moverCenter + 12 && nextSpan.left <= plRight + 2);
+            if (approaching) {
+              equipPalletOnForklift(pl, { autoEquipped: true });
+              return { x: p.x, equipped: pl, pushed: 0, blocked: false };
+            }
+          }
+          return { x: proposedX, equipped: null, pushed: 0, blocked: false };
+        }
+
+        // Case B: Loaded forks -> push any floor pallets in our path (including chains)!
+        const ordered = [...floorPallets].sort((a, b) => (dir > 0 ? a.x - b.x : b.x - a.x));
+        const moverCenter = (curSpan.left + curSpan.right) * 0.5;
+        let pushFront = dir > 0 ? nextSpan.right : nextSpan.left;
+        const chain = [];
+
+        for (const pl of ordered) {
+          const plLeft = pl.x - PALLET_W * 0.5;
+          const plRight = pl.x + PALLET_W * 0.5;
+          if (dir > 0) {
+            if (pl.x >= moverCenter - 6 && plLeft < pushFront) {
+              const targetPlX = pushFront + PALLET_W * 0.5;
+              chain.push({ pl, oldPlX: pl.x, targetPlX });
+              pushFront = targetPlX + PALLET_W * 0.5;
+            }
+          } else {
+            if (pl.x <= moverCenter + 6 && plRight > pushFront) {
+              const targetPlX = pushFront - PALLET_W * 0.5;
+              chain.push({ pl, oldPlX: pl.x, targetPlX });
+              pushFront = targetPlX - PALLET_W * 0.5;
+            }
+          }
+        }
+
+        if (chain.length === 0) {
+          return { x: proposedX, equipped: null, pushed: 0, blocked: false };
+        }
+
+        // Clamp the leading pushed pallet against warehouse walls & loose floor boxes
+        const lead = chain[chain.length - 1];
+        let limitEdge = dir > 0 ? (WORLD_W - 12) : 12;
+        for (const b of state.boxes) {
+          if (b.location !== 'FLOOR') continue;
+          const bLeft = b.x - b.w * 0.5;
+          const bRight = b.x + b.w * 0.5;
+          if (dir > 0 && bLeft >= lead.oldPlX + PALLET_W * 0.5 - 4) {
+            limitEdge = Math.min(limitEdge, bLeft);
+          } else if (dir < 0 && bRight <= lead.oldPlX - PALLET_W * 0.5 + 4) {
+            limitEdge = Math.max(limitEdge, bRight);
+          }
+        }
+
+        const over = dir > 0
+          ? (lead.targetPlX + PALLET_W * 0.5) - limitEdge
+          : limitEdge - (lead.targetPlX - PALLET_W * 0.5);
+
+        let resolvedX = proposedX;
+        let blocked = false;
+        if (over > 0.001) {
+          blocked = true;
+          resolvedX = dir > 0
+            ? Math.max(oldX, proposedX - over)
+            : Math.min(oldX, proposedX + over);
+          for (const item of chain) {
+            item.targetPlX = dir > 0
+              ? Math.max(item.oldPlX, item.targetPlX - over)
+              : Math.min(item.oldPlX, item.targetPlX + over);
+          }
+        }
+
+        for (const item of chain) {
+          const pl = item.pl;
+          const prevPlVx = pl.vx || 0;
+          pl.x = item.targetPlX;
+          const moved = pl.x - item.oldPlX;
+          pl.vx = moved / Math.max(dt, 0.01);
+          const rawPlAx = clamp((pl.vx - prevPlVx) / Math.max(dt, 0.01), -480, 480);
+          pl.ax = (pl.ax || 0) + (rawPlAx * 0.45 - (pl.ax || 0)) * Math.min(1, dt * 8);
+          pl.pushedThisFrame = true;
+          syncPalletBoxesWorldPos(pl);
+        }
+
+        f.isPushing = true;
+        return { x: resolvedX, equipped: null, pushed: chain.length, blocked };
       }
 
       // ─── Inbound Dock Occupancy & Waiting Deliveries ───────────────────────
@@ -1636,6 +1766,68 @@
         });
       }
 
+      function equipPalletOnForklift(pallet, opts = {}) {
+        const f = state.forklift;
+        const p = state.player;
+        if (!p.drivingForklift || f.carriedPallet) return false;
+        if (state.palletJack.carriedPallet === pallet) {
+          state.palletJack.carriedPallet = null;
+        }
+        const wasTier = (pallet.location === 'SHELF' && pallet.shelfSlotIndex >= 0)
+          ? RACK_SLOTS[pallet.shelfSlotIndex].tier
+          : 1;
+
+        detachPalletFromShelf(pallet);
+        f.palletSide = pallet.x >= f.x ? 1 : -1;
+        f.facing = f.palletSide;
+        p.facing = f.palletSide;
+        f.x = clamp(pallet.x - f.palletSide * 56, 86, WORLD_W - 86);
+        p.x = f.x;
+        if (opts.autoEquipped) {
+          p.vx *= 0.35;
+          f.vx = p.vx;
+          // Clear any queued action targeting this pallet so it doesn't fire twice
+          if (state.pendingAction && state.pendingTargetX !== null && Math.abs(state.pendingTargetX - pallet.x) < 70) {
+            state.pendingAction = null;
+            state.pendingTargetX = null;
+            p.hasTarget = false;
+            state.walkMarker.visible = false;
+          }
+        } else {
+          p.vx = 0;
+          f.vx = 0;
+        }
+        f.ax = 0;
+        pallet.location = 'FORKLIFT';
+        pallet.liftY = 0;
+        pallet.vx = f.vx;
+        pallet.ax = 0;
+        pallet.graceTimer = 0.45;
+        f.carriedPallet = pallet;
+        if (wasTier >= 2) {
+          f.forkHeight = wasTier === 3 ? 204 : 102;
+          f.forkTargetHeight = 0;
+          sfx.lift();
+        } else {
+          sfx.pump();
+        }
+        syncForkliftLoad();
+        const env = getPalletEnvelope(pallet);
+        addFloater(
+          pallet.x,
+          pallet.y - 34,
+          opts.autoEquipped ? `FORKS EQUIPPED (${env.boxCount})` : `PALLET LIFTED (${env.totalHeight}px)`,
+          '#fbbf24'
+        );
+        setStatus(
+          opts.autoEquipped
+            ? `Forks scooped up Pallet #${pallet.id} (${env.boxCount} boxes)! Drive into other floor pallets to push them, or tap a Rack bay to store.`
+            : `Forklift lifted pallet (${env.boxCount} boxes, ${env.totalHeight}px tall)! Tap any Rack bay to store it.`
+        );
+        refreshHUD();
+        return true;
+      }
+
       function tryForkliftLiftPallet(pallet) {
         const f = state.forklift;
         if (!state.player.drivingForklift) return;
@@ -1644,43 +1836,8 @@
           setStatus('Forks already hold a pallet! Rack it or tap Drop first.');
           return;
         }
-        if (state.palletJack.carriedPallet === pallet) {
-          state.palletJack.carriedPallet = null;
-        }
-
-        const wasTier = (pallet.location === 'SHELF' && pallet.shelfSlotIndex >= 0)
-          ? RACK_SLOTS[pallet.shelfSlotIndex].tier
-          : 1;
-
         queueOrExecute(pallet.x, () => {
-          if (!state.player.drivingForklift || f.carriedPallet) return;
-          detachPalletFromShelf(pallet);
-          f.palletSide = pallet.x >= f.x ? 1 : -1;
-          f.facing = f.palletSide;
-          state.player.facing = f.palletSide;
-          f.x = clamp(pallet.x - f.palletSide * 56, 86, WORLD_W - 86);
-          state.player.x = f.x;
-          state.player.vx = 0;
-          f.vx = 0;
-          f.ax = 0;
-          pallet.location = 'FORKLIFT';
-          pallet.liftY = 0;
-          pallet.vx = 0;
-          pallet.ax = 0;
-          pallet.graceTimer = 0.45;
-          f.carriedPallet = pallet;
-          if (wasTier >= 2) {
-            f.forkHeight = wasTier === 3 ? 204 : 102;
-            f.forkTargetHeight = 0;
-            sfx.lift();
-          } else {
-            sfx.pump();
-          }
-          syncForkliftLoad();
-          const env = getPalletEnvelope(pallet);
-          addFloater(pallet.x, pallet.y - 34, `PALLET LIFTED (${env.totalHeight}px)`, '#fbbf24');
-          setStatus(`Forklift lifted pallet (${env.boxCount} boxes, ${env.totalHeight}px tall)! Tap any Rack bay to store it.`);
-          refreshHUD();
+          equipPalletOnForklift(pallet, { autoEquipped: false });
         });
       }
 
@@ -2070,167 +2227,546 @@
                wy >= OUTBOUND_ZONE.y && wy <= OUTBOUND_ZONE.y + OUTBOUND_ZONE.h;
       }
 
+      function dropForkliftPalletToFloor() {
+        const p = state.player;
+        if (!p.drivingForklift || !state.forklift.carriedPallet) return;
+        const pl = state.forklift.carriedPallet;
+        state.forklift.carriedPallet = null;
+        state.forklift.forkTargetHeight = 0;
+        pl.location = 'FLOOR';
+        pl.x = clamp(state.forklift.x + state.forklift.palletSide * 56, 74, WORLD_W - 74);
+        pl.y = FLOOR_Y - PALLET_H * 0.5;
+        pl.vx = 0;
+        pl.ax = 0;
+        p.disengagingIds.add(`pallet_${pl.id}`);
+        syncPalletBoxesWorldPos(pl);
+        sfx.place();
+        setStatus('Set pallet down on the floor with Forklift.');
+        refreshHUD();
+      }
+
+      // ─── Tap Confirmation Callout (Highlight + Leader Line + Nearby Switch) ──
+      function rectDistToPoint(rx, ry, rw, rh, px, py) {
+        const dx = px < rx ? rx - px : (px > rx + rw ? px - (rx + rw) : 0);
+        const dy = py < ry ? ry - py : (py > ry + rh ? py - (ry + rh) : 0);
+        return Math.hypot(dx, dy);
+      }
+
+      function getBoxWorldBounds(b) {
+        return { x: b.x - b.w * 0.5, y: b.y - b.h * 0.5, w: b.w, h: b.h, cx: b.x, cy: b.y };
+      }
+
+      function getPalletWorldBounds(pl) {
+        const top = pl.y - PALLET_H * 0.5;
+        return { x: pl.x - PALLET_W * 0.5, y: top - 4, w: PALLET_W, h: PALLET_H + 8, cx: pl.x, cy: pl.y };
+      }
+
+      function getJackWorldBounds() {
+        const j = state.palletJack;
+        return { x: j.x - JACK_HALF_W, y: FLOOR_Y - 62, w: JACK_HALF_W * 2, h: 62, cx: j.x, cy: FLOOR_Y - 28 };
+      }
+
+      function getForkliftWorldBounds() {
+        const f = state.forklift;
+        return { x: f.x - FORKLIFT_HALF_W, y: FLOOR_Y - 102, w: FORKLIFT_HALF_W * 2, h: 102, cx: f.x, cy: FLOOR_Y - 50 };
+      }
+
+      function getPlayerWorldBounds() {
+        const p = state.player;
+        return { x: p.x - 22, y: p.y - 44, w: 44, h: 86, cx: p.x, cy: p.y - 4 };
+      }
+
+      function getInvoiceWorldBounds(order) {
+        const sp = INVOICE_SPOTS[order.spotIndex] || INVOICE_SPOTS[0];
+        return { x: sp.x - INVOICE_W * 0.5, y: sp.y - INVOICE_H * 0.5, w: INVOICE_W, h: INVOICE_H, cx: sp.x, cy: sp.y };
+      }
+
+      function getSlotWorldBounds(slotIdx) {
+        const b = getRackSlotBounds(slotIdx);
+        return { x: b.x, y: b.y, w: b.w, h: b.h, cx: b.cx, cy: b.cy };
+      }
+
+      function getOutboundWorldBounds() {
+        return {
+          x: OUTBOUND_ZONE.x + 8,
+          y: FLOOR_Y - 96,
+          w: OUTBOUND_ZONE.w - 16,
+          h: 96,
+          cx: OUTBOUND_ZONE.x + OUTBOUND_ZONE.w * 0.5,
+          cy: FLOOR_Y - 48,
+        };
+      }
+
+      function getSlotLabel(slotIdx) {
+        const s = RACK_SLOTS[slotIdx];
+        const colLetter = ['A', 'B', 'C'][s.col] || '?';
+        return `Rack ${colLetter}${s.tier} (Tier ${s.tier})`;
+      }
+
+      function dismissConfirmMenu() {
+        state.confirmMenu = null;
+        if (confirmPopover) confirmPopover.style.display = 'none';
+      }
+
+      function updateConfirmPopoverDOM() {
+        const cm = state.confirmMenu;
+        if (!cm || cm.candidates.length === 0) {
+          dismissConfirmMenu();
+          return;
+        }
+        const cand = cm.candidates[cm.index];
+        if (!cand || !cand.isValid()) {
+          dismissConfirmMenu();
+          return;
+        }
+        confirmTitle.textContent = cand.title;
+        confirmSub.textContent = cand.subtitle || '';
+        confirmSub.style.display = cand.subtitle ? 'block' : 'none';
+        confirmSwatch.style.background = cand.swatch || '#38bdf8';
+        confirmPopover.style.borderColor = cand.accent || '#38bdf8';
+        btnConfirmOk.textContent = `✓ ${cand.actionLabel}`;
+        if (cm.candidates.length > 1) {
+          btnConfirmNext.style.display = 'inline-flex';
+          btnConfirmNext.textContent = `↻ ${cm.index + 1}/${cm.candidates.length}`;
+        } else {
+          btnConfirmNext.style.display = 'none';
+        }
+        confirmPopover.style.display = 'block';
+      }
+
+      function openConfirmMenu(candidates, wx, wy) {
+        state.confirmMenu = {
+          candidates,
+          index: 0,
+          tapX: wx,
+          tapY: wy,
+        };
+        playTone(540, 0.03, 'triangle', 0.035);
+        updateConfirmPopoverDOM();
+      }
+
+      function cycleConfirmSelection() {
+        const cm = state.confirmMenu;
+        if (!cm || cm.candidates.length <= 1) return;
+        cm.index = (cm.index + 1) % cm.candidates.length;
+        playTone(660, 0.035, 'sine', 0.04);
+        updateConfirmPopoverDOM();
+      }
+
+      function confirmActiveSelection() {
+        const cm = state.confirmMenu;
+        if (!cm || cm.candidates.length === 0) return;
+        const cand = cm.candidates[cm.index];
+        dismissConfirmMenu();
+        if (cand && cand.isValid()) {
+          cand.execute();
+        }
+      }
+
+      function collectTapCandidates(wx, wy) {
+        const p = state.player;
+        const carriedBox = getActiveCarriedBox();
+        const NEAR_R = 40;
+        const found = [];
+        const seen = new Set();
+
+        function pushCandidate(cand, exact, priority, dist) {
+          if (seen.has(cand.key)) return;
+          seen.add(cand.key);
+          found.push({ cand, exact, priority, dist });
+        }
+
+        // Always allow clicking an Invoice on the board
+        for (const order of state.orders) {
+          if (order.completing) continue;
+          const b = getInvoiceWorldBounds(order);
+          const d = rectDistToPoint(b.x, b.y, b.w, b.h, wx, wy);
+          if (d <= NEAR_R) {
+            const exact = d === 0 || getInvoiceAtPoint(wx, wy) === order;
+            pushCandidate({
+              key: `invoice_${order.id}`,
+              title: `Rush Order #${order.id}`,
+              subtitle: `Payout +$${order.payout} · ${order.items.length} boxes`,
+              actionLabel: state.activeOrderId === order.id ? 'Keep Active' : 'Assign Order',
+              swatch: '#facc15',
+              accent: '#f59e0b',
+              getBounds: () => getInvoiceWorldBounds(order),
+              isValid: () => state.orders.includes(order) && !order.completing,
+              execute: () => assignOrder(order),
+            }, exact, 0, d);
+          }
+        }
+
+        // Helper to collect nearby unlocked rack bays
+        function addNearbyRackSlots(actionLabel, onExecute, priority) {
+          const unlocked = getUnlockedRackSlotCount();
+          const directSlot = getRackSlotAtPoint(wx, wy);
+          for (let i = 0; i < unlocked; i++) {
+            const b = getSlotWorldBounds(i);
+            const d = rectDistToPoint(b.x, b.y, b.w, b.h, wx, wy);
+            if (d <= NEAR_R || i === directSlot) {
+              const occ = state.shelfSlots[i];
+              const sub = occ ? 'Occupied bay' : `Empty · Max ${b.h}px tall`;
+              pushCandidate({
+                key: `slot_${i}`,
+                title: getSlotLabel(i),
+                subtitle: sub,
+                actionLabel,
+                swatch: '#38bdf8',
+                accent: '#38bdf8',
+                getBounds: () => getSlotWorldBounds(i),
+                isValid: () => i < getUnlockedRackSlotCount(),
+                execute: () => onExecute(i, b),
+              }, i === directSlot || d === 0, priority, d);
+            }
+          }
+        }
+
+        // 1. Carrying an EMPTY pallet by hand
+        if (p.carriedPallet) {
+          addNearbyRackSlots('Rack Pallet', (idx, b) => queueOrExecute(b.cx, () => tryRackCarriedPallet(idx)), 1);
+          const pb = getPlayerWorldBounds();
+          const dp = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
+          if (dp <= NEAR_R || pointInPlayer(wx, wy)) {
+            pushCandidate({
+              key: 'player_drop_pallet',
+              title: 'Empty Pallet',
+              subtitle: 'Holding in hands',
+              actionLabel: 'Set on Floor',
+              swatch: '#d97706',
+              accent: '#f59e0b',
+              getBounds: getPlayerWorldBounds,
+              isValid: () => Boolean(state.player.carriedPallet),
+              execute: () => dropCarriedEmptyPallet(),
+            }, pointInPlayer(wx, wy) || dp === 0, 2, dp);
+          }
+        }
+        // 2. Holding a BOX on foot
+        else if (carriedBox) {
+          const directDropPl = getPalletDropTargetAtPoint(wx, wy);
+          for (const pl of state.pallets) {
+            if (pl.location === 'CARRIED') continue;
+            const env = getPalletEnvelope(pl);
+            const pb = {
+              x: pl.x - PALLET_W * 0.5 - 6,
+              y: pl.y - Math.max(46, env.totalHeight + 24),
+              w: PALLET_W + 12,
+              h: Math.max(54, env.totalHeight + 34),
+              cx: pl.x,
+              cy: pl.y - 16,
+            };
+            const d = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
+            if (d <= NEAR_R || pl === directDropPl) {
+              pushCandidate({
+                key: `drop_pallet_${pl.id}`,
+                title: `Pallet #${pl.id}`,
+                subtitle: `${env.boxCount} boxes · ${env.totalWeight}kg`,
+                actionLabel: 'Stack Box',
+                swatch: '#d97706',
+                accent: '#f59e0b',
+                getBounds: () => getPalletWorldBounds(pl),
+                isValid: () => state.pallets.includes(pl) && Boolean(getActiveCarriedBox()),
+                execute: () => queueOrExecute(pl.x, () => tryPlaceBoxOnPallet(pl, wx)),
+              }, pl === directDropPl || d === 0, 1, d);
+            }
+          }
+          addNearbyRackSlots('Shelf Box', (idx, b) => queueOrExecute(b.cx, () => tryPlaceLooseBoxOnShelf(idx)), 2);
+
+          const jb = getJackWorldBounds();
+          const dj = rectDistToPoint(jb.x, jb.y, jb.w, jb.h, wx, wy);
+          if (dj <= NEAR_R || pointInJackDropZone(wx, wy)) {
+            pushCandidate({
+              key: 'drop_jack',
+              title: 'Pallet Jack Forks',
+              subtitle: 'Load box onto forks',
+              actionLabel: 'Load Box',
+              swatch: '#f59e0b',
+              accent: '#f59e0b',
+              getBounds: getJackWorldBounds,
+              isValid: () => Boolean(getActiveCarriedBox()),
+              execute: () => queueOrExecute(state.palletJack.x, () => tryPlaceBoxOnJack(wx)),
+            }, pointInJackDropZone(wx, wy) || dj === 0, 3, dj);
+          }
+
+          const ob = getOutboundWorldBounds();
+          const dob = rectDistToPoint(ob.x, ob.y, ob.w, ob.h, wx, wy);
+          if (dob <= NEAR_R || pointInOutbound(wx, wy)) {
+            pushCandidate({
+              key: 'drop_outbound',
+              title: 'Outbound Lane',
+              subtitle: 'Stage box for rush order',
+              actionLabel: 'Stage Box',
+              swatch: '#4ade80',
+              accent: '#22c55e',
+              getBounds: getOutboundWorldBounds,
+              isValid: () => Boolean(getActiveCarriedBox()),
+              execute: () => queueOrExecute(1100, tryPlaceOutbound),
+            }, pointInOutbound(wx, wy) || dob === 0, 4, dob);
+          }
+        }
+        // 3. Driving Forklift (Pallets ONLY)
+        else if (p.drivingForklift) {
+          if (state.forklift.carriedPallet) {
+            addNearbyRackSlots('Rack Pallet', (idx, b) => queueOrExecute(b.cx, () => tryRackCarriedPallet(idx)), 1);
+            const fb = getForkliftWorldBounds();
+            const df = rectDistToPoint(fb.x, fb.y, fb.w, fb.h, wx, wy);
+            if (df <= NEAR_R || pointInForklift(wx, wy)) {
+              const cpl = state.forklift.carriedPallet;
+              pushCandidate({
+                key: 'forklift_set_down',
+                title: `Carried Pallet #${cpl.id}`,
+                subtitle: 'Lower onto warehouse floor',
+                actionLabel: 'Set on Floor',
+                swatch: '#fbbf24',
+                accent: '#f59e0b',
+                getBounds: () => getPalletWorldBounds(cpl),
+                isValid: () => state.player.drivingForklift && state.forklift.carriedPallet === cpl,
+                execute: () => dropForkliftPalletToFloor(),
+              }, pointInForklift(wx, wy) || df === 0, 2, df);
+            }
+          } else {
+            const directPl = getPalletBaseAtPoint(wx, wy, true);
+            for (const pl of state.pallets) {
+              if (pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
+              const pb = getPalletWorldBounds(pl);
+              const d = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
+              if (d <= NEAR_R || pl === directPl) {
+                const env = getPalletEnvelope(pl);
+                pushCandidate({
+                  key: `fl_lift_${pl.id}`,
+                  title: `Pallet #${pl.id}`,
+                  subtitle: `${env.boxCount} boxes · ${pl.location === 'SHELF' ? 'In Rack' : 'On Floor'}`,
+                  actionLabel: 'Lift Pallet',
+                  swatch: '#d97706',
+                  accent: '#f59e0b',
+                  getBounds: () => getPalletWorldBounds(pl),
+                  isValid: () => state.player.drivingForklift && !state.forklift.carriedPallet && state.pallets.includes(pl),
+                  execute: () => tryForkliftLiftPallet(pl),
+                }, pl === directPl || d === 0, 1, d);
+              }
+            }
+            const fb = getForkliftWorldBounds();
+            const df = rectDistToPoint(fb.x, fb.y, fb.w, fb.h, wx, wy);
+            if (df <= NEAR_R || pointInForklift(wx, wy)) {
+              pushCandidate({
+                key: 'forklift_exit',
+                title: 'Forklift',
+                subtitle: 'Exit to lift individual boxes',
+                actionLabel: 'Hop Off',
+                swatch: '#facc15',
+                accent: '#f59e0b',
+                getBounds: getForkliftWorldBounds,
+                isValid: () => state.player.drivingForklift && !state.forklift.carriedPallet,
+                execute: () => toggleForkliftUse(),
+              }, pointInForklift(wx, wy) || df === 0, 2, df);
+            }
+          }
+        }
+        // 4. Pulling / pushing Pallet Jack
+        else if (p.usingJack) {
+          if (state.palletJack.carriedPallet) {
+            addNearbyRackSlots('Rack Pallet', (idx, b) => queueOrExecute(b.cx, () => tryRackCarriedPallet(idx)), 1);
+            const jpl = state.palletJack.carriedPallet;
+            const pb = getPalletWorldBounds(jpl);
+            const dpl = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
+            if (dpl <= NEAR_R || getPalletDropTargetAtPoint(wx, wy) === jpl) {
+              pushCandidate({
+                key: `jack_lower_${jpl.id}`,
+                title: `Pallet #${jpl.id}`,
+                subtitle: 'On Pallet Jack forks',
+                actionLabel: 'Lower Pallet',
+                swatch: '#d97706',
+                accent: '#f59e0b',
+                getBounds: () => getPalletWorldBounds(jpl),
+                isValid: () => state.player.usingJack && state.palletJack.carriedPallet === jpl,
+                execute: () => tryJackLiftPallet(jpl),
+              }, dpl === 0 || getPalletDropTargetAtPoint(wx, wy) === jpl, 2, dpl);
+            }
+          } else {
+            const directPl = getPalletBaseAtPoint(wx, wy, true) || getPalletDropTargetAtPoint(wx, wy);
+            for (const pl of state.pallets) {
+              if (pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
+              const pb = getPalletWorldBounds(pl);
+              const d = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
+              if (d <= NEAR_R || pl === directPl) {
+                const env = getPalletEnvelope(pl);
+                pushCandidate({
+                  key: `jack_lift_${pl.id}`,
+                  title: `Pallet #${pl.id}`,
+                  subtitle: `${env.boxCount} boxes · ${env.totalWeight}kg`,
+                  actionLabel: 'Lift Pallet',
+                  swatch: '#d97706',
+                  accent: '#f59e0b',
+                  getBounds: () => getPalletWorldBounds(pl),
+                  isValid: () => state.player.usingJack && !state.palletJack.carriedPallet && state.pallets.includes(pl),
+                  execute: () => tryJackLiftPallet(pl),
+                }, pl === directPl || d === 0, 1, d);
+              }
+            }
+          }
+
+          const pb = getPlayerWorldBounds();
+          const jb = getJackWorldBounds();
+          const dp = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
+          const dj = rectDistToPoint(jb.x, jb.y, jb.w, jb.h, wx, wy);
+          const dRelease = Math.min(dp, dj);
+          if (dRelease <= NEAR_R || pointInPlayer(wx, wy) || pointInPalletJack(wx, wy)) {
+            pushCandidate({
+              key: 'jack_release',
+              title: 'Pallet Jack',
+              subtitle: 'Let go to walk on foot',
+              actionLabel: 'Release Jack',
+              swatch: '#f59e0b',
+              accent: '#f59e0b',
+              getBounds: getJackWorldBounds,
+              isValid: () => state.player.usingJack,
+              execute: () => togglePalletJackUse(),
+            }, pointInPlayer(wx, wy) || pointInPalletJack(wx, wy) || dRelease === 0, 3, dRelease);
+          }
+        }
+        // 5. On foot, empty-handed
+        else {
+          const directBox = getBoxAtPoint(wx, wy);
+          // Check all pickable boxes (top-most first)
+          for (let i = state.boxes.length - 1; i >= 0; i--) {
+            const b = state.boxes[i];
+            if (b.location === 'HELD' || b.location === 'FALLING') continue;
+            const bb = getBoxWorldBounds(b);
+            const d = rectDistToPoint(bb.x, bb.y, bb.w, bb.h, wx, wy);
+            if (d <= NEAR_R || b === directBox) {
+              const sku = SKUS[b.sku];
+              const locText = b.location === 'PALLET' ? `On Pallet #${b.palletId}`
+                : b.location === 'SHELF' ? 'On Rack'
+                : b.location === 'JACK' ? 'On Jack'
+                : b.location === 'OUTBOUND' ? 'In Outbound' : 'On Floor';
+              pushCandidate({
+                key: `box_${b.id}`,
+                title: `${sku.code} Box · ${b.weight}kg`,
+                subtitle: `${sku.name} (${b.w}×${b.h}) · ${locText}`,
+                actionLabel: 'Pick Up',
+                swatch: sku.color,
+                accent: sku.color,
+                getBounds: () => getBoxWorldBounds(b),
+                isValid: () => state.boxes.includes(b) && b.location !== 'HELD' && b.location !== 'FALLING',
+                execute: () => queueOrExecute(b.x, () => tryPickUpBox(b)),
+              }, b === directBox || d === 0, 1, d);
+            }
+          }
+
+          if (state.ownsForklift) {
+            const fb = getForkliftWorldBounds();
+            const df = rectDistToPoint(fb.x, fb.y, fb.w, fb.h, wx, wy);
+            if (df <= NEAR_R || pointInForklift(wx, wy)) {
+              pushCandidate({
+                key: 'board_forklift',
+                title: 'Forklift',
+                subtitle: 'Lift, rack (T1–T3) & push pallets',
+                actionLabel: 'Board',
+                swatch: '#facc15',
+                accent: '#f59e0b',
+                getBounds: getForkliftWorldBounds,
+                isValid: () => state.ownsForklift && !state.player.drivingForklift,
+                execute: () => toggleForkliftUse(),
+              }, pointInForklift(wx, wy) || df === 0, 2, df);
+            }
+          }
+
+          const directPl = getPalletBaseAtPoint(wx, wy, true);
+          for (const pl of state.pallets) {
+            if (pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
+            const pb = getPalletWorldBounds(pl);
+            const d = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
+            if (d <= NEAR_R || pl === directPl) {
+              const cnt = getBoxesOnPallet(pl).length;
+              pushCandidate({
+                key: `hand_pallet_${pl.id}`,
+                title: `Pallet #${pl.id}`,
+                subtitle: cnt === 0 ? 'Empty pallet (carry by hand)' : `${cnt} boxes (use Jack/Forklift)`,
+                actionLabel: 'Carry Pallet',
+                swatch: '#d97706',
+                accent: '#f59e0b',
+                getBounds: () => getPalletWorldBounds(pl),
+                isValid: () => state.pallets.includes(pl),
+                execute: () => queueOrExecute(pl.x, () => tryGrabEmptyPalletByHand(pl)),
+              }, pl === directPl || d === 0, 3, d);
+            }
+          }
+
+          const jb = getJackWorldBounds();
+          const pb = getPlayerWorldBounds();
+          const dj = rectDistToPoint(jb.x, jb.y, jb.w, jb.h, wx, wy);
+          const dp = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
+          const dGrab = Math.min(dj, dp);
+          if (dGrab <= NEAR_R || pointInPalletJack(wx, wy) || pointInPlayer(wx, wy)) {
+            pushCandidate({
+              key: 'grab_jack',
+              title: 'Pallet Jack',
+              subtitle: 'Haul loaded pallets smoothly',
+              actionLabel: 'Grab Jack',
+              swatch: '#f59e0b',
+              accent: '#f59e0b',
+              getBounds: getJackWorldBounds,
+              isValid: () => !state.player.usingJack && !state.player.drivingForklift,
+              execute: () => togglePalletJackUse(),
+            }, pointInPalletJack(wx, wy) || pointInPlayer(wx, wy) || dGrab === 0, 4, dGrab);
+          }
+        }
+
+        // Only open confirmation if at least one candidate was directly tapped!
+        // (Tapping open floor near an object still walks cleanly on 1 tap.)
+        if (!found.some(item => item.exact)) return [];
+
+        found.sort((a, b) => {
+          if (a.exact !== b.exact) return a.exact ? -1 : 1;
+          if (a.priority !== b.priority) return a.priority - b.priority;
+          return a.dist - b.dist;
+        });
+
+        return found.map(item => item.cand);
+      }
+
       function handleWorldTap(wx, wy) {
         if (!state.shiftActive) return;
         ensureAudio();
 
-        const clickedInvoice = getInvoiceAtPoint(wx, wy);
-        if (clickedInvoice) {
-          assignOrder(clickedInvoice);
-          return;
-        }
+        const candidates = collectTapCandidates(wx, wy);
 
-        const p = state.player;
-        const carriedBox = getActiveCarriedBox();
-
-        // 1. Carrying an EMPTY pallet by hand
-        if (p.carriedPallet) {
-          const slotIdx = getRackSlotAtPoint(wx, wy);
-          if (slotIdx !== -1) {
-            const b = getRackSlotBounds(slotIdx);
-            queueOrExecute(b.cx, () => tryRackCarriedPallet(slotIdx));
-            return;
+        if (candidates.length === 0) {
+          dismissConfirmMenu();
+          // Preserve helpful reminder when tapping a box while on Forklift or Pallet Jack
+          const p = state.player;
+          if (p.drivingForklift && !state.forklift.carriedPallet) {
+            const clickedBox = getBoxAtPoint(wx, wy);
+            if (clickedBox) {
+              sfx.blocked();
+              clickedBox.shakeTimer = 0.25;
+              setStatus('Forklift lifts pallets only! Hop off (tap Forklift) to lift individual boxes, or drive into a floor pallet.');
+              return;
+            }
           }
-          if (pointInPlayer(wx, wy)) {
-            dropCarriedEmptyPallet();
-            return;
+          if (p.usingJack) {
+            const blockedBox = getBoxAtPoint(wx, wy);
+            if (blockedBox) {
+              sfx.blocked();
+              blockedBox.shakeTimer = 0.25;
+              setStatus('Release the Pallet Jack before picking up an individual box.');
+              return;
+            }
           }
           walkToFloor(wx);
           return;
         }
 
-        // 2. Holding a BOX (strictly on foot)
-        if (carriedBox) {
-          const dropPallet = getPalletDropTargetAtPoint(wx, wy);
-          if (dropPallet) {
-            const dropX = wx;
-            queueOrExecute(dropPallet.x, () => tryPlaceBoxOnPallet(dropPallet, dropX));
+        // Fast double-tap shortcut: tapping the already-highlighted item confirms immediately!
+        if (state.confirmMenu) {
+          const cur = state.confirmMenu.candidates[state.confirmMenu.index];
+          if (cur && cur.key === candidates[0].key) {
+            confirmActiveSelection();
             return;
           }
-          const slotIdx = getRackSlotAtPoint(wx, wy);
-          if (slotIdx !== -1) {
-            const b = getRackSlotBounds(slotIdx);
-            queueOrExecute(b.cx, () => tryPlaceLooseBoxOnShelf(slotIdx));
-            return;
-          }
-          if (pointInJackDropZone(wx, wy)) {
-            const dropX = wx;
-            queueOrExecute(state.palletJack.x, () => tryPlaceBoxOnJack(dropX));
-            return;
-          }
-          if (pointInOutbound(wx, wy)) {
-            queueOrExecute(1100, tryPlaceOutbound);
-            return;
-          }
-          if (pointInPlayer(wx, wy)) {
-            setStatus('Place or drop your held box first.');
-            return;
-          }
-          walkToFloor(wx);
-          return;
         }
 
-        // 3. Driving Forklift (Pallets ONLY!)
-        if (p.drivingForklift) {
-          if (state.forklift.carriedPallet) {
-            const slotIdx = getRackSlotAtPoint(wx, wy);
-            if (slotIdx !== -1) {
-              const b = getRackSlotBounds(slotIdx);
-              queueOrExecute(b.cx, () => tryRackCarriedPallet(slotIdx));
-              return;
-            }
-            if (pointInForklift(wx, wy)) {
-              setStatus('Tap a Rack bay to store this pallet, or tap Drop to set it on the floor.');
-              return;
-            }
-            walkToFloor(wx);
-            return;
-          }
-          if (pointInForklift(wx, wy)) {
-            toggleForkliftUse();
-            return;
-          }
-          const clickedPalletBase = getPalletBaseAtPoint(wx, wy, true);
-          if (clickedPalletBase) {
-            tryForkliftLiftPallet(clickedPalletBase);
-            return;
-          }
-          const clickedBox = getBoxAtPoint(wx, wy);
-          if (clickedBox) {
-            sfx.blocked();
-            clickedBox.shakeTimer = 0.25;
-            setStatus('Forklift lifts pallets only! Hop off (tap Forklift) to lift individual boxes, or tap the wooden pallet base.');
-            return;
-          }
-          walkToFloor(wx);
-          return;
-        }
-
-        // 4. Pulling/pushing the Pallet Jack
-        if (p.usingJack) {
-          if (pointInPlayer(wx, wy)) {
-            togglePalletJackUse();
-            return;
-          }
-          if (state.palletJack.carriedPallet) {
-            const slotIdx = getRackSlotAtPoint(wx, wy);
-            if (slotIdx !== -1) {
-              const b = getRackSlotBounds(slotIdx);
-              queueOrExecute(b.cx, () => tryRackCarriedPallet(slotIdx));
-              return;
-            }
-            const dropPl = getPalletDropTargetAtPoint(wx, wy);
-            if (dropPl === state.palletJack.carriedPallet) {
-              tryJackLiftPallet(dropPl);
-              return;
-            }
-            walkToFloor(wx);
-            return;
-          }
-          const targetPallet = getPalletBaseAtPoint(wx, wy, true) || getPalletDropTargetAtPoint(wx, wy);
-          if (targetPallet) {
-            tryJackLiftPallet(targetPallet);
-            return;
-          }
-          if (pointInPalletJack(wx, wy)) {
-            togglePalletJackUse();
-            return;
-          }
-          const blockedBox = getBoxAtPoint(wx, wy);
-          if (blockedBox) {
-            sfx.blocked();
-            blockedBox.shakeTimer = 0.25;
-            setStatus('Tap your worker to release the Pallet Jack before picking up a box.');
-            return;
-          }
-          walkToFloor(wx);
-          return;
-        }
-
-        // 5. On foot, empty-handed: boxes first, then Forklift, Pallet base, Pallet Jack / Worker, Floor
-        const clickedBox = getBoxAtPoint(wx, wy);
-        if (clickedBox) {
-          queueOrExecute(clickedBox.x, () => tryPickUpBox(clickedBox));
-          return;
-        }
-
-        if (state.ownsForklift && pointInForklift(wx, wy)) {
-          toggleForkliftUse();
-          return;
-        }
-
-        const clickedPallet = getPalletBaseAtPoint(wx, wy, true);
-        if (clickedPallet) {
-          queueOrExecute(clickedPallet.x, () => tryGrabEmptyPalletByHand(clickedPallet));
-          return;
-        }
-
-        if (pointInPalletJack(wx, wy) || pointInPlayer(wx, wy)) {
-          togglePalletJackUse();
-          return;
-        }
-
-        walkToFloor(wx);
+        openConfirmMenu(candidates, wx, wy);
       }
 
       // ─── Shift Lifecycle & Penalties ───────────────────────────────────────
@@ -2252,6 +2788,7 @@
         state.dockWaitTick = 0;
         state.pendingAction = null;
         state.pendingTargetX = null;
+        dismissConfirmMenu();
         state.orders = [];
         state.activeOrderId = null;
         state.orderSpawnCooldown = FIRST_ORDER_DELAY;
@@ -2264,13 +2801,14 @@
           spawnInboundPalletShipment(3);
         }
 
-        setStatus(`Shift ${num}: Haul incoming pallets out of Inbound & rack them! Floor boxes/equipment block movement.`);
+        setStatus(`Shift ${num}: Haul incoming pallets out of Inbound & rack them! Tap any item to highlight & confirm.`);
         refreshHUD();
       }
 
       function endShift() {
         if (!state.shiftActive) return;
         state.shiftActive = false;
+        dismissConfirmMenu();
         state.pendingAction = null;
         state.pendingTargetX = null;
         state.player.hasTarget = false;
@@ -2495,25 +3033,14 @@
 
       btnDrop.addEventListener('click', () => {
         if (!state.shiftActive) return;
+        dismissConfirmMenu();
         const p = state.player;
         if (p.carriedPallet) {
           dropCarriedEmptyPallet();
           return;
         }
         if (p.drivingForklift && state.forklift.carriedPallet) {
-          const pl = state.forklift.carriedPallet;
-          state.forklift.carriedPallet = null;
-          state.forklift.forkTargetHeight = 0;
-          pl.location = 'FLOOR';
-          pl.x = clamp(state.forklift.x + state.forklift.palletSide * 56, 74, WORLD_W - 74);
-          pl.y = FLOOR_Y - PALLET_H * 0.5;
-          pl.vx = 0;
-          pl.ax = 0;
-          p.disengagingIds.add(`pallet_${pl.id}`);
-          syncPalletBoxesWorldPos(pl);
-          sfx.place();
-          setStatus('Set pallet down on the floor with Forklift.');
-          refreshHUD();
+          dropForkliftPalletToFloor();
           return;
         }
         const carried = getActiveCarriedBox();
@@ -2528,6 +3055,22 @@
         sfx.place();
         setStatus(`Dropped ${SKUS[carried.sku].code} on the floor (blocks movement until moved!).`);
         refreshHUD();
+      });
+
+      confirmPopover.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+      });
+      btnConfirmOk.addEventListener('click', (e) => {
+        e.stopPropagation();
+        confirmActiveSelection();
+      });
+      btnConfirmNext.addEventListener('click', (e) => {
+        e.stopPropagation();
+        cycleConfirmSelection();
+      });
+      btnConfirmCancel.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dismissConfirmMenu();
       });
 
       btnSound.addEventListener('click', () => {
@@ -2798,9 +3341,22 @@
           proposedX = oldX + p.vx * dt;
         }
 
+        for (const pl of state.pallets) pl.pushedThisFrame = false;
+
         proposedX = clamp(proposedX, getEffectiveMinX(), getEffectiveMaxX());
         const moveRes = resolveFloorMovement(oldX, proposedX);
-        p.x = clamp(moveRes.x, getEffectiveMinX(), getEffectiveMaxX());
+        let resolvedX = clamp(moveRes.x, getEffectiveMinX(), getEffectiveMaxX());
+
+        // Forklift floor-pallet contacts: auto-equip with empty forks, push with loaded forks
+        const forkRes = resolveForkliftPalletContacts(oldX, resolvedX, dt);
+        if (!forkRes.equipped) {
+          p.x = clamp(forkRes.x, getEffectiveMinX(), getEffectiveMaxX());
+        }
+        if (forkRes.blocked) {
+          p.vx *= 0.2;
+          p.hasTarget = false;
+          state.walkMarker.visible = false;
+        }
 
         if (moveRes.hit) {
           // Stopped against a floor obstacle!
@@ -2880,9 +3436,12 @@
 
         // Run 2D stack physics on all pallets & bare Pallet Jack
         for (const pl of state.pallets) {
-          if (pl.location === 'FLOOR' || pl.location === 'SHELF') {
+          if (pl.location === 'SHELF') {
             pl.vx = 0;
             pl.ax = 0;
+          } else if (pl.location === 'FLOOR' && !pl.pushedThisFrame) {
+            pl.vx = Math.abs(pl.vx || 0) < 1 ? 0 : pl.vx * 0.65;
+            pl.ax = Math.abs(pl.ax || 0) < 1 ? 0 : pl.ax * 0.65;
           }
           updateStackPhysics(
             pl,
@@ -3261,6 +3820,204 @@
             }
           }
         }
+
+        // Screen-space Highlight Reticle + Connecting Leader Line for Tap Confirmation
+        drawConfirmOverlay(rect);
+      }
+
+      function worldToScreen(wx, wy) {
+        return {
+          x: (wx - state.camX) * state.viewScale + state.viewOffsetX,
+          y: wy * state.viewScale + state.viewOffsetY,
+        };
+      }
+
+      function rectOverlapArea(ax, ay, aw, ah, bx, by, bw, bh) {
+        const ox = Math.max(0, Math.min(ax + aw, bx + bw) - Math.max(ax, bx));
+        const oy = Math.max(0, Math.min(ay + ah, by + bh) - Math.max(ay, by));
+        return ox * oy;
+      }
+
+      function getWorkerBubbleScreenRect() {
+        const active = getActiveOrder();
+        if (!active) return null;
+        const p = state.player;
+        const anchorY = p.drivingForklift ? FLOOR_Y - 122 : p.y - 68;
+        const bw = Math.max(106, active.items.length * 36 + 24);
+        const bh = 54;
+        const tl = worldToScreen(p.x - bw * 0.5, anchorY - bh);
+        const br = worldToScreen(p.x + bw * 0.5, anchorY + 8);
+        return {
+          x: tl.x - 10,
+          y: tl.y - 10,
+          w: (br.x - tl.x) + 20,
+          h: (br.y - tl.y) + 20,
+        };
+      }
+
+      function clampPointToRectPerimeter(rx, ry, rw, rh, toX, toY) {
+        const cx = rx + rw * 0.5;
+        const cy = ry + rh * 0.5;
+        const dx = toX - cx;
+        const dy = toY - cy;
+        if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return { x: cx, y: ry };
+        const hw = Math.max(1, rw * 0.5);
+        const hh = Math.max(1, rh * 0.5);
+        const t = 1 / Math.max(Math.abs(dx) / hw, Math.abs(dy) / hh);
+        return { x: cx + dx * t, y: cy + dy * t };
+      }
+
+      function computeConfirmCardLayout(worldBounds, viewW, viewH) {
+        const tl = worldToScreen(worldBounds.x, worldBounds.y);
+        const br = worldToScreen(worldBounds.x + worldBounds.w, worldBounds.y + worldBounds.h);
+        const sx = tl.x;
+        const sy = tl.y;
+        const sw = Math.max(18, br.x - tl.x);
+        const sh = Math.max(18, br.y - tl.y);
+        const scx = sx + sw * 0.5;
+        const scy = sy + sh * 0.5;
+
+        const cardW = 214;
+        const cardH = Math.max(76, confirmPopover.offsetHeight || 88);
+        const pad = 8;
+
+        const targetInflated = { x: sx - 18, y: sy - 18, w: sw + 36, h: sh + 36 };
+        const bubbleRect = getWorkerBubbleScreenRect();
+
+        // Candidate positions: near the item, cleanly offset away from it and the worker's overhead bubble
+        const rawSpots = [
+          { x: sx + sw + 28, y: sy - cardH - 18 },
+          { x: sx - cardW - 28, y: sy - cardH - 18 },
+          { x: scx - cardW * 0.5, y: sy - cardH - 42 },
+          { x: sx + sw + 34, y: scy - cardH * 0.5 },
+          { x: sx - cardW - 34, y: scy - cardH * 0.5 },
+          { x: scx + 62, y: 12 },
+          { x: scx - cardW - 62, y: 12 },
+          { x: scx - cardW * 0.5, y: sy + sh + 26 },
+        ];
+
+        let best = null;
+        let bestScore = Infinity;
+
+        for (const spot of rawSpots) {
+          const cx = clamp(spot.x, pad, Math.max(pad, viewW - cardW - pad));
+          const cy = clamp(spot.y, pad, Math.max(pad, viewH - cardH - pad));
+          const cardMidX = cx + cardW * 0.5;
+          const cardMidY = cy + cardH * 0.5;
+
+          const hitTarget = rectOverlapArea(cx, cy, cardW, cardH, targetInflated.x, targetInflated.y, targetInflated.w, targetInflated.h);
+          const hitBubble = bubbleRect
+            ? rectOverlapArea(cx, cy, cardW, cardH, bubbleRect.x, bubbleRect.y, bubbleRect.w, bubbleRect.h)
+            : 0;
+          const dist = Math.hypot(cardMidX - scx, cardMidY - scy);
+          // Prefer a readable leader line (~95–190px): not cramped on top, not way across the screen
+          const distPenalty = dist < 75 ? (75 - dist) * 6 : (dist > 220 ? (dist - 220) * 1.4 : Math.abs(dist - 135) * 0.2);
+          const lowFloorPenalty = cy > viewH * 0.62 ? (cy - viewH * 0.62) * 1.1 : 0;
+
+          const score = hitTarget * 120 + hitBubble * 90 + distPenalty + lowFloorPenalty;
+          if (score < bestScore) {
+            bestScore = score;
+            best = { cardX: cx, cardY: cy, cardW, cardH };
+          }
+        }
+
+        return {
+          ...best,
+          targetRect: { sx, sy, sw, sh, scx, scy },
+        };
+      }
+
+      function drawConfirmOverlay(rect) {
+        const cm = state.confirmMenu;
+        if (!cm || !state.shiftActive) return;
+        const cand = cm.candidates[cm.index];
+        if (!cand || !cand.isValid()) {
+          dismissConfirmMenu();
+          return;
+        }
+
+        const layout = computeConfirmCardLayout(cand.getBounds(), rect.width, rect.height);
+        confirmPopover.style.left = `${Math.round(layout.cardX)}px`;
+        confirmPopover.style.top = `${Math.round(layout.cardY)}px`;
+
+        const tr = layout.targetRect;
+        const accent = cand.accent || '#38bdf8';
+        const pulse = 0.65 + Math.sin(state.clockPulse * 7) * 0.35;
+
+        const cardMidX = layout.cardX + layout.cardW * 0.5;
+        const cardMidY = layout.cardY + layout.cardH * 0.5;
+        const fromPt = clampPointToRectPerimeter(tr.sx - 4, tr.sy - 4, tr.sw + 8, tr.sh + 8, cardMidX, cardMidY);
+        const toPt = clampPointToRectPerimeter(layout.cardX, layout.cardY, layout.cardW, layout.cardH, tr.scx, tr.scy);
+
+        // Sleek elbow midpoint for the connecting leader line
+        const elbowX = fromPt.x + (toPt.x - fromPt.x) * 0.42;
+        const elbowY = toPt.y;
+
+        ctx.save();
+
+        // 1. Highlight wash & pulsing outline around exact target item
+        ctx.fillStyle = accent;
+        ctx.globalAlpha = 0.14 + pulse * 0.08;
+        drawRoundRect(tr.sx - 4, tr.sy - 4, tr.sw + 8, tr.sh + 8, 7);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.92;
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.lineWidth = 4.5;
+        drawRoundRect(tr.sx - 4, tr.sy - 4, tr.sw + 8, tr.sh + 8, 7);
+        ctx.stroke();
+
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.4;
+        drawRoundRect(tr.sx - 4, tr.sy - 4, tr.sw + 8, tr.sh + 8, 7);
+        ctx.stroke();
+
+        // Corner reticle brackets for crisp focus in dense piles
+        const brk = Math.min(9, Math.max(5, Math.min(tr.sw, tr.sh) * 0.25));
+        const rx1 = tr.sx - 7, ry1 = tr.sy - 7, rx2 = tr.sx + tr.sw + 7, ry2 = tr.sy + tr.sh + 7;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(rx1, ry1 + brk); ctx.lineTo(rx1, ry1); ctx.lineTo(rx1 + brk, ry1);
+        ctx.moveTo(rx2 - brk, ry1); ctx.lineTo(rx2, ry1); ctx.lineTo(rx2, ry1 + brk);
+        ctx.moveTo(rx1, ry2 - brk); ctx.lineTo(rx1, ry2); ctx.lineTo(rx1 + brk, ry2);
+        ctx.moveTo(rx2 - brk, ry2); ctx.lineTo(rx2, ry2); ctx.lineTo(rx2, ry2 - brk);
+        ctx.stroke();
+
+        // 2. Connecting leader line (dark contrast halo + bright foreground stroke)
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(fromPt.x, fromPt.y);
+        ctx.quadraticCurveTo(elbowX, elbowY, toPt.x, toPt.y);
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.82)';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(fromPt.x, fromPt.y);
+        ctx.quadraticCurveTo(elbowX, elbowY, toPt.x, toPt.y);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        // Anchor bullseye dot on highlighted item
+        ctx.beginPath();
+        ctx.arc(fromPt.x, fromPt.y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(fromPt.x, fromPt.y, 3.3, 0, Math.PI * 2);
+        ctx.fillStyle = accent;
+        ctx.fill();
+
+        // Terminal dot where leader line meets confirmation card
+        ctx.beginPath();
+        ctx.arc(toPt.x, toPt.y, 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = accent;
+        ctx.fill();
+
+        ctx.restore();
       }
 
       function drawBalanceMeter(cx, cy, offset, maxTilt) {
