@@ -9,6 +9,14 @@
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { overscroll-behavior: none; }
     canvas { touch-action: manipulation; display: block; }
+    @keyframes fanPop {
+      0% { opacity: 0; transform: translate(-50%, -50%) scale(0.35); }
+      75% { opacity: 1; transform: translate(-50%, -50%) scale(1.07); }
+      100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    }
+    .fan-chip {
+      animation: fanPop 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0 min-h-screen flex flex-col">
@@ -33,7 +41,7 @@
           <button id="btn-recycle" type="button" style="display:none;" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--error)] border border-[var(--border)] active:scale-95 transition">
             Clear Pallet
           </button>
-          <button id="btn-drop" type="button" disabled class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
+          <button id="btn-drop" type="button" disabled class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none">
             Drop
           </button>
           <button id="btn-sound" type="button" aria-label="Toggle sound" class="px-2 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition">
@@ -56,27 +64,8 @@
     <main id="game-stage" class="relative bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden flex flex-col flex-1">
       <div id="canvas-wrap" class="relative w-full h-[390px] sm:h-[470px] md:h-[510px]">
         <canvas id="game-canvas" class="w-full h-full"></canvas>
-        <!-- Tap-Confirmation Callout (connected via canvas leader line to highlighted target) -->
-        <div id="confirm-popover" style="display:none; left:0; top:0; width:214px;" class="absolute z-20 rounded-xl bg-[var(--card)] border-2 border-[#38bdf8] shadow-xl p-2 select-none">
-          <div class="flex items-center justify-between gap-1.5 mb-1">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <span id="confirm-swatch" class="w-3 h-3 rounded-xs shrink-0 border border-black/30" style="background:#38bdf8"></span>
-              <span id="confirm-title" class="text-xs font-bold text-[var(--foreground)] truncate">Target</span>
-            </div>
-            <button id="btn-confirm-cancel" type="button" aria-label="Cancel selection" class="w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold text-[var(--muted-foreground)] hover:text-[var(--foreground)] bg-[var(--secondary)] active:scale-95 shrink-0">
-              ✕
-            </button>
-          </div>
-          <div id="confirm-sub" class="text-[10.5px] text-[var(--muted-foreground)] mb-1.5 truncate"></div>
-          <div class="flex items-center gap-1.5">
-            <button id="btn-confirm-ok" type="button" class="flex-1 min-h-[34px] px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)] active:scale-95 transition truncate">
-              ✓ Confirm
-            </button>
-            <button id="btn-confirm-next" type="button" style="display:none;" class="min-h-[34px] px-2 py-1.5 rounded-lg text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] active:scale-95 transition shrink-0">
-              ↻ 1/2
-            </button>
-          </div>
-        </div>
+        <!-- Radial Fan-Out Item Picker Bubble (appears ONLY when items are tightly clustered) -->
+        <div id="fan-menu" style="display:none;" class="absolute inset-0 z-20 pointer-events-none overflow-hidden select-none"></div>
       </div>
 
       <!-- Quick-Zone Navigation + Legend -->
@@ -454,7 +443,7 @@
         activeOrderId: null,
         pendingAction: null,
         pendingTargetX: null,
-        confirmMenu: null,
+        fanMenu: null,
         walkMarker: { visible: false, x: 0 },
         floaters: [],
 
@@ -472,14 +461,7 @@
       const canvas = document.getElementById('game-canvas');
       const canvasWrap = document.getElementById('canvas-wrap');
       const ctx = canvas.getContext('2d');
-
-      const confirmPopover = document.getElementById('confirm-popover');
-      const confirmSwatch = document.getElementById('confirm-swatch');
-      const confirmTitle = document.getElementById('confirm-title');
-      const confirmSub = document.getElementById('confirm-sub');
-      const btnConfirmOk = document.getElementById('btn-confirm-ok');
-      const btnConfirmNext = document.getElementById('btn-confirm-next');
-      const btnConfirmCancel = document.getElementById('btn-confirm-cancel');
+      const fanMenuEl = document.getElementById('fan-menu');
 
       const elShift = document.getElementById('hud-shift');
       const elTime = document.getElementById('hud-time');
@@ -756,8 +738,8 @@
       }
 
       // ─── Floor Obstacle Collision System ───────────────────────────────────
-      // Rule: ANY box, pallet, or equipment on the floor blocks movement!
-      // ONLY exception: Pallet Jack and Forklift can pass each other.
+      // Loose boxes resting directly on the floor block movement.
+      // Vehicles (Forklift), Pallet Jack, pallets, and boxes on pallets never block passage!
       function getMoverSpanAt(px) {
         const p = state.player;
         if (p.drivingForklift) {
@@ -782,11 +764,10 @@
       }
 
       function getFloorObstacles() {
-        const p = state.player;
         const obs = [];
 
-        // 1. Loose boxes resting directly on the floor block movement
-        //    (Boxes stacked on pallets have location === 'PALLET' and do NOT block.)
+        // Only loose boxes sitting directly on the floor block movement.
+        // Equipment (Forklift / Pallet Jack), pallets, and boxes on pallets do NOT block passage.
         for (const b of state.boxes) {
           if (b.location === 'FLOOR') {
             obs.push({
@@ -798,23 +779,6 @@
           }
         }
 
-        // 2. Floor pallets: do NOT block the player on foot, and for the Forklift
-        //    they are auto-equipped (empty forks) or pushed (loaded forks).
-        //    They still act as solid stops for the Pallet Jack so it lines up to lift them.
-        if (p.usingJack) {
-          for (const pl of state.pallets) {
-            if (pl.location === 'FLOOR') {
-              obs.push({
-                key: `pallet_${pl.id}`,
-                label: `Pallet #${pl.id}`,
-                left: pl.x - PALLET_W * 0.5,
-                right: pl.x + PALLET_W * 0.5,
-              });
-            }
-          }
-        }
-
-        // 3. Vehicles (Forklift) & Pallet Jack never block the player or each other.
         return obs;
       }
 
@@ -2143,18 +2107,25 @@
       function pointInPlayer(wx, wy) {
         const p = state.player;
         if (p.drivingForklift) return pointInForklift(wx, wy);
-        return wx >= p.x - 28 && wx <= p.x + 28 && wy >= p.y - 50 && wy <= p.y + 44;
+        return wx >= p.x - 26 && wx <= p.x + 26 && wy >= p.y - 48 && wy <= FLOOR_Y + 2;
+      }
+
+      function pointInHeldBox(wx, wy) {
+        const b = getActiveCarriedBox();
+        if (!b) return false;
+        return wx >= b.x - b.w * 0.5 - 6 && wx <= b.x + b.w * 0.5 + 6 &&
+               wy >= b.y - b.h * 0.5 - 6 && wy <= b.y + b.h * 0.5 + 6;
       }
 
       function pointInForklift(wx, wy) {
         if (!state.ownsForklift) return false;
         const f = state.forklift;
-        return wx >= f.x - 54 && wx <= f.x + 62 && wy >= f.y - 82 && wy <= f.y + 28;
+        return wx >= f.x - 50 && wx <= f.x + 56 && wy >= f.y - 80 && wy <= FLOOR_Y + 1;
       }
 
       function pointInPalletJack(wx, wy) {
         const j = state.palletJack;
-        return wx >= j.x - 62 && wx <= j.x + 62 && wy >= j.y - 66 && wy <= j.y + 18;
+        return wx >= j.x - 52 && wx <= j.x + 52 && wy >= j.y - 56 && wy <= FLOOR_Y + 1;
       }
 
       function pointInJackDropZone(wx, wy) {
@@ -2245,7 +2216,24 @@
         refreshHUD();
       }
 
-      // ─── Tap Confirmation Callout (Highlight + Leader Line + Nearby Switch) ──
+      function dropHeldBoxToFloor() {
+        const p = state.player;
+        const carried = getActiveCarriedBox();
+        if (!carried) return false;
+        releaseActiveCarriedBox();
+        carried.location = 'FLOOR';
+        carried.x = clamp(p.x + p.facing * (PLAYER_HALF_W + carried.w * 0.5 + 8), 56, WORLD_W - 56);
+        carried.y = FLOOR_Y - carried.h * 0.5;
+        p.disengagingIds.add(`box_${carried.id}`);
+        state.pendingAction = null;
+        state.pendingTargetX = null;
+        sfx.place();
+        setStatus(`Dropped ${SKUS[carried.sku].code} box on the floor.`);
+        refreshHUD();
+        return true;
+      }
+
+      // ─── Clustered Radial Fan-Out Bubble (ONLY when items are tightly clustered) ──
       function rectDistToPoint(rx, ry, rw, rh, px, py) {
         const dx = px < rx ? rx - px : (px > rx + rw ? px - (rx + rw) : 0);
         const dy = py < ry ? ry - py : (py > ry + rh ? py - (ry + rh) : 0);
@@ -2258,22 +2246,22 @@
 
       function getPalletWorldBounds(pl) {
         const top = pl.y - PALLET_H * 0.5;
-        return { x: pl.x - PALLET_W * 0.5, y: top - 4, w: PALLET_W, h: PALLET_H + 8, cx: pl.x, cy: pl.y };
+        return { x: pl.x - PALLET_W * 0.5, y: top - 2, w: PALLET_W, h: PALLET_H + 4, cx: pl.x, cy: pl.y };
       }
 
       function getJackWorldBounds() {
         const j = state.palletJack;
-        return { x: j.x - JACK_HALF_W, y: FLOOR_Y - 62, w: JACK_HALF_W * 2, h: 62, cx: j.x, cy: FLOOR_Y - 28 };
+        return { x: j.x - 50, y: FLOOR_Y - 56, w: 100, h: 56, cx: j.x, cy: FLOOR_Y - 26 };
       }
 
       function getForkliftWorldBounds() {
         const f = state.forklift;
-        return { x: f.x - FORKLIFT_HALF_W, y: FLOOR_Y - 102, w: FORKLIFT_HALF_W * 2, h: 102, cx: f.x, cy: FLOOR_Y - 50 };
+        return { x: f.x - 50, y: FLOOR_Y - 96, w: 104, h: 96, cx: f.x, cy: FLOOR_Y - 48 };
       }
 
       function getPlayerWorldBounds() {
         const p = state.player;
-        return { x: p.x - 22, y: p.y - 44, w: 44, h: 86, cx: p.x, cy: p.y - 4 };
+        return { x: p.x - 24, y: p.y - 46, w: 48, h: 86, cx: p.x, cy: p.y - 4 };
       }
 
       function getInvoiceWorldBounds(order) {
@@ -2283,90 +2271,225 @@
 
       function getSlotWorldBounds(slotIdx) {
         const b = getRackSlotBounds(slotIdx);
-        return { x: b.x, y: b.y, w: b.w, h: b.h, cx: b.cx, cy: b.cy };
+        return {
+          x: b.cx - b.clearW * 0.5,
+          y: b.topY,
+          w: b.clearW,
+          h: b.clearH,
+          cx: b.cx,
+          cy: b.topY + b.clearH * 0.5,
+        };
       }
 
       function getOutboundWorldBounds() {
         return {
           x: OUTBOUND_ZONE.x + 8,
-          y: FLOOR_Y - 96,
+          y: FLOOR_Y - 92,
           w: OUTBOUND_ZONE.w - 16,
-          h: 96,
+          h: 92,
           cx: OUTBOUND_ZONE.x + OUTBOUND_ZONE.w * 0.5,
-          cy: FLOOR_Y - 48,
+          cy: FLOOR_Y - 46,
         };
       }
 
-      function getSlotLabel(slotIdx) {
+      function getSlotCode(slotIdx) {
         const s = RACK_SLOTS[slotIdx];
         const colLetter = ['A', 'B', 'C'][s.col] || '?';
-        return `Rack ${colLetter}${s.tier} (Tier ${s.tier})`;
+        return `${colLetter}${s.tier}`;
       }
 
-      function dismissConfirmMenu() {
-        state.confirmMenu = null;
-        if (confirmPopover) confirmPopover.style.display = 'none';
+      function buildFanItemSvg(cand) {
+        if (cand.kind === 'box' || cand.kind === 'drop_box') {
+          const sku = SKUS[cand.sku] || SKUS.GREEN;
+          const arrow = cand.kind === 'drop_box'
+            ? `<path d="M20 2v7m0 0l-3.5-3.5M20 9l3.5-3.5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`
+            : '';
+          const yOff = cand.kind === 'drop_box' ? 5 : 0;
+          return `<svg viewBox="0 0 40 40" class="w-9 h-9 block" aria-hidden="true">
+            ${arrow}
+            <rect x="6" y="${10 + yOff}" width="28" height="21" rx="3" fill="${sku.color}" stroke="${sku.border}" stroke-width="2"/>
+            <rect x="7" y="${11 + yOff}" width="26" height="4" rx="1.5" fill="${sku.light}" opacity="0.7"/>
+            <rect x="17" y="${10 + yOff}" width="6" height="21" fill="#fef3c7" opacity="0.55"/>
+            <text x="20" y="${25 + yOff}" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0f172a" font-family="system-ui,sans-serif">${sku.code}</text>
+          </svg>`;
+        }
+        if (cand.kind === 'pallet' || cand.kind === 'drop_pallet') {
+          const arrow = cand.kind === 'drop_pallet'
+            ? `<path d="M20 4v9m0 0l-4-4M20 13l4-4" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`
+            : (cand.boxCount > 0
+              ? `<rect x="10" y="9" width="11" height="10" rx="1.5" fill="#4ade80" stroke="#14532d" stroke-width="1.3"/><rect x="20" y="7" width="11" height="12" rx="1.5" fill="#fb923c" stroke="#7c2d12" stroke-width="1.3"/>`
+              : '');
+          return `<svg viewBox="0 0 40 40" class="w-9 h-9 block" aria-hidden="true">
+            ${arrow}
+            <rect x="4" y="21" width="32" height="5" rx="1.5" fill="#d97706" stroke="#78350f" stroke-width="1.6"/>
+            <rect x="6" y="26" width="5" height="6" rx="1" fill="#92400e" stroke="#451a03" stroke-width="1.2"/>
+            <rect x="17.5" y="26" width="5" height="6" rx="1" fill="#92400e" stroke="#451a03" stroke-width="1.2"/>
+            <rect x="29" y="26" width="5" height="6" rx="1" fill="#92400e" stroke="#451a03" stroke-width="1.2"/>
+            <rect x="4" y="31" width="32" height="3" rx="1" fill="#b45309"/>
+          </svg>`;
+        }
+        if (cand.kind === 'jack') {
+          return `<svg viewBox="0 0 40 40" class="w-9 h-9 block" aria-hidden="true">
+            <path d="M12 26 L9 10 L15 8" fill="none" stroke="#1e293b" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="10" y="18" width="8" height="11" rx="2" fill="#f59e0b" stroke="#78350f" stroke-width="1.6"/>
+            <rect x="16" y="25" width="19" height="4.5" rx="1.5" fill="#facc15" stroke="#854d0e" stroke-width="1.5"/>
+            <circle cx="13" cy="31" r="3.4" fill="#334155" stroke="#0f172a" stroke-width="1.2"/>
+            <circle cx="31" cy="31" r="2.7" fill="#334155" stroke="#0f172a" stroke-width="1.2"/>
+          </svg>`;
+        }
+        if (cand.kind === 'forklift') {
+          return `<svg viewBox="0 0 40 40" class="w-9 h-9 block" aria-hidden="true">
+            <path d="M10 19 L13 10 L24 10 L25 19" fill="none" stroke="#334155" stroke-width="2.2" stroke-linejoin="round"/>
+            <circle cx="18" cy="8.5" r="2" fill="#f59e0b"/>
+            <rect x="7" y="19" width="19" height="10" rx="2.5" fill="#facc15" stroke="#854d0e" stroke-width="1.6"/>
+            <rect x="7" y="21" width="6" height="8" rx="1.5" fill="#334155"/>
+            <rect x="26" y="8" width="3" height="23" rx="1" fill="#475569"/>
+            <path d="M29 28 H37" stroke="#64748b" stroke-width="2.8" stroke-linecap="round"/>
+            <circle cx="12" cy="31" r="3.6" fill="#1e293b"/>
+            <circle cx="24" cy="31" r="4" fill="#1e293b"/>
+          </svg>`;
+        }
+        if (cand.kind === 'slot') {
+          return `<svg viewBox="0 0 40 40" class="w-9 h-9 block" aria-hidden="true">
+            <rect x="6" y="6" width="3.5" height="28" rx="1" fill="#0284c7"/>
+            <rect x="30.5" y="6" width="3.5" height="28" rx="1" fill="#0284c7"/>
+            <rect x="8" y="28" width="24" height="4" rx="1" fill="#f97316"/>
+            <rect x="10" y="9" width="20" height="18" rx="2" fill="#38bdf8" opacity="0.22" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3 2"/>
+            <text x="20" y="22" text-anchor="middle" font-size="10" font-weight="800" fill="#38bdf8" font-family="system-ui,sans-serif">${cand.slotCode || 'BAY'}</text>
+          </svg>`;
+        }
+        if (cand.kind === 'invoice') {
+          return `<svg viewBox="0 0 40 40" class="w-9 h-9 block" aria-hidden="true">
+            <rect x="9" y="6" width="22" height="28" rx="2.5" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.8"/>
+            <circle cx="20" cy="9" r="2.2" fill="#ef4444"/>
+            <line x1="13" y1="15" x2="27" y2="15" stroke="#94a3b8" stroke-width="1.8"/>
+            <line x1="13" y1="20" x2="24" y2="20" stroke="#94a3b8" stroke-width="1.8"/>
+            <text x="20" y="30" text-anchor="middle" font-size="8.5" font-weight="800" fill="#15803d" font-family="system-ui,sans-serif">+$${cand.payout || ''}</text>
+          </svg>`;
+        }
+        // outbound
+        return `<svg viewBox="0 0 40 40" class="w-9 h-9 block" aria-hidden="true">
+          <rect x="6" y="10" width="28" height="20" rx="4" fill="#16a34a" opacity="0.22" stroke="#22c55e" stroke-width="2"/>
+          <path d="M12 20 H27 M22 14 L28 20 L22 26" fill="none" stroke="#22c55e" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>`;
       }
 
-      function updateConfirmPopoverDOM() {
-        const cm = state.confirmMenu;
-        if (!cm || cm.candidates.length === 0) {
-          dismissConfirmMenu();
-          return;
+      function dismissFanMenu() {
+        state.fanMenu = null;
+        if (fanMenuEl) {
+          fanMenuEl.style.display = 'none';
+          fanMenuEl.innerHTML = '';
         }
-        const cand = cm.candidates[cm.index];
-        if (!cand || !cand.isValid()) {
-          dismissConfirmMenu();
-          return;
-        }
-        confirmTitle.textContent = cand.title;
-        confirmSub.textContent = cand.subtitle || '';
-        confirmSub.style.display = cand.subtitle ? 'block' : 'none';
-        confirmSwatch.style.background = cand.swatch || '#38bdf8';
-        confirmPopover.style.borderColor = cand.accent || '#38bdf8';
-        btnConfirmOk.textContent = `✓ ${cand.actionLabel}`;
-        if (cm.candidates.length > 1) {
-          btnConfirmNext.style.display = 'inline-flex';
-          btnConfirmNext.textContent = `↻ ${cm.index + 1}/${cm.candidates.length}`;
-        } else {
-          btnConfirmNext.style.display = 'none';
-        }
-        confirmPopover.style.display = 'block';
       }
 
-      function openConfirmMenu(candidates, wx, wy) {
-        state.confirmMenu = {
-          candidates,
-          index: 0,
+      function openFanMenu(candidates, wx, wy) {
+        const items = candidates.slice(0, 6);
+        state.fanMenu = {
+          candidates: items,
           tapX: wx,
           tapY: wy,
+          hoverIndex: -1,
+          itemNodes: [],
+          cancelNode: null,
         };
         playTone(540, 0.03, 'triangle', 0.035);
-        updateConfirmPopoverDOM();
+
+        fanMenuEl.innerHTML = '';
+        items.forEach((cand, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'fan-chip pointer-events-auto absolute flex flex-col items-center justify-center rounded-full bg-[var(--card)] border-2 shadow-xl active:scale-90 transition-transform';
+          btn.style.width = '56px';
+          btn.style.height = '56px';
+          btn.style.borderColor = cand.accent || '#38bdf8';
+          btn.style.animationDelay = `${idx * 22}ms`;
+          btn.innerHTML = `
+            <span class="flex items-center justify-center">${buildFanItemSvg(cand)}</span>
+            <span class="pointer-events-none absolute -bottom-4 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-md bg-[var(--card)] border border-[var(--border)] text-[9.5px] font-bold text-[var(--foreground)] whitespace-nowrap shadow-sm">${cand.shortLabel}</span>
+          `;
+          btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+          btn.addEventListener('pointerenter', () => {
+            if (state.fanMenu) state.fanMenu.hoverIndex = idx;
+          });
+          btn.addEventListener('pointerleave', () => {
+            if (state.fanMenu && state.fanMenu.hoverIndex === idx) state.fanMenu.hoverIndex = -1;
+          });
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            dismissFanMenu();
+            if (cand.isValid()) cand.execute();
+          });
+          fanMenuEl.appendChild(btn);
+          state.fanMenu.itemNodes.push(btn);
+        });
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.setAttribute('aria-label', 'Close item picker');
+        cancelBtn.className = 'fan-chip pointer-events-auto absolute flex items-center justify-center w-7 h-7 rounded-full bg-[var(--card)] border border-[var(--border)] text-[11px] font-bold text-[var(--muted-foreground)] hover:text-[var(--foreground)] shadow-md active:scale-90';
+        cancelBtn.textContent = '✕';
+        cancelBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        cancelBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          dismissFanMenu();
+        });
+        fanMenuEl.appendChild(cancelBtn);
+        state.fanMenu.cancelNode = cancelBtn;
+
+        fanMenuEl.style.display = 'block';
+        const rect = canvasWrap.getBoundingClientRect();
+        positionFanMenuNodes(rect);
       }
 
-      function cycleConfirmSelection() {
-        const cm = state.confirmMenu;
-        if (!cm || cm.candidates.length <= 1) return;
-        cm.index = (cm.index + 1) % cm.candidates.length;
-        playTone(660, 0.035, 'sine', 0.04);
-        updateConfirmPopoverDOM();
+      function computeFanLayout(rect) {
+        const fm = state.fanMenu;
+        if (!fm) return null;
+        const n = fm.candidates.length;
+        const rawPt = worldToScreen(fm.tapX, fm.tapY);
+        const radius = n <= 2 ? 58 : (n === 3 ? 64 : (n === 4 ? 70 : 76));
+        const flipDown = rawPt.y < radius + 48;
+        const ax = clamp(rawPt.x, radius + 36, Math.max(radius + 36, rect.width - radius - 36));
+        const ay = flipDown
+          ? clamp(rawPt.y, 26, Math.max(26, rect.height - radius - 48))
+          : clamp(rawPt.y, radius + 44, Math.max(radius + 44, rect.height - 26));
+
+        const spreadDeg = n === 2 ? 78 : (n === 3 ? 116 : (n === 4 ? 142 : 164));
+        const centerDeg = flipDown ? 90 : -90;
+        const startDeg = centerDeg - spreadDeg * 0.5;
+        const stepDeg = n > 1 ? spreadDeg / (n - 1) : 0;
+
+        const spots = fm.candidates.map((_, i) => {
+          const rad = (startDeg + stepDeg * i) * (Math.PI / 180);
+          return {
+            x: ax + Math.cos(rad) * radius,
+            y: ay + Math.sin(rad) * radius,
+          };
+        });
+        return { ax, ay, radius, flipDown, spots };
       }
 
-      function confirmActiveSelection() {
-        const cm = state.confirmMenu;
-        if (!cm || cm.candidates.length === 0) return;
-        const cand = cm.candidates[cm.index];
-        dismissConfirmMenu();
-        if (cand && cand.isValid()) {
-          cand.execute();
+      function positionFanMenuNodes(rect) {
+        const fm = state.fanMenu;
+        if (!fm) return null;
+        const layout = computeFanLayout(rect);
+        if (!layout) return null;
+        fm.itemNodes.forEach((node, i) => {
+          const sp = layout.spots[i];
+          node.style.left = `${Math.round(sp.x)}px`;
+          node.style.top = `${Math.round(sp.y)}px`;
+        });
+        if (fm.cancelNode) {
+          fm.cancelNode.style.left = `${Math.round(layout.ax)}px`;
+          fm.cancelNode.style.top = `${Math.round(layout.ay)}px`;
         }
+        return layout;
       }
 
       function collectTapCandidates(wx, wy) {
         const p = state.player;
         const carriedBox = getActiveCarriedBox();
-        const NEAR_R = 40;
+        // Tight cluster radius: fan-out bubble ONLY pops up when items are VERY closely clustered!
+        const CLUSTER_R = 14;
         const found = [];
         const seen = new Set();
 
@@ -2376,19 +2499,18 @@
           found.push({ cand, exact, priority, dist });
         }
 
-        // Always allow clicking an Invoice on the board
+        // Invoices on board
         for (const order of state.orders) {
           if (order.completing) continue;
           const b = getInvoiceWorldBounds(order);
           const d = rectDistToPoint(b.x, b.y, b.w, b.h, wx, wy);
-          if (d <= NEAR_R) {
+          if (d <= CLUSTER_R) {
             const exact = d === 0 || getInvoiceAtPoint(wx, wy) === order;
             pushCandidate({
               key: `invoice_${order.id}`,
-              title: `Rush Order #${order.id}`,
-              subtitle: `Payout +$${order.payout} · ${order.items.length} boxes`,
-              actionLabel: state.activeOrderId === order.id ? 'Keep Active' : 'Assign Order',
-              swatch: '#facc15',
+              kind: 'invoice',
+              payout: order.payout,
+              shortLabel: `Order #${order.id}`,
               accent: '#f59e0b',
               getBounds: () => getInvoiceWorldBounds(order),
               isValid: () => state.orders.includes(order) && !order.completing,
@@ -2397,22 +2519,19 @@
           }
         }
 
-        // Helper to collect nearby unlocked rack bays
-        function addNearbyRackSlots(actionLabel, onExecute, priority) {
+        function addNearbyRackSlots(shortVerb, onExecute, priority) {
           const unlocked = getUnlockedRackSlotCount();
           const directSlot = getRackSlotAtPoint(wx, wy);
           for (let i = 0; i < unlocked; i++) {
             const b = getSlotWorldBounds(i);
             const d = rectDistToPoint(b.x, b.y, b.w, b.h, wx, wy);
-            if (d <= NEAR_R || i === directSlot) {
-              const occ = state.shelfSlots[i];
-              const sub = occ ? 'Occupied bay' : `Empty · Max ${b.h}px tall`;
+            if (d <= CLUSTER_R || i === directSlot) {
+              const code = getSlotCode(i);
               pushCandidate({
                 key: `slot_${i}`,
-                title: getSlotLabel(i),
-                subtitle: sub,
-                actionLabel,
-                swatch: '#38bdf8',
+                kind: 'slot',
+                slotCode: code,
+                shortLabel: `${shortVerb} ${code}`,
                 accent: '#38bdf8',
                 getBounds: () => getSlotWorldBounds(i),
                 isValid: () => i < getUnlockedRackSlotCount(),
@@ -2424,16 +2543,14 @@
 
         // 1. Carrying an EMPTY pallet by hand
         if (p.carriedPallet) {
-          addNearbyRackSlots('Rack Pallet', (idx, b) => queueOrExecute(b.cx, () => tryRackCarriedPallet(idx)), 1);
+          addNearbyRackSlots('Rack', (idx, b) => queueOrExecute(b.cx, () => tryRackCarriedPallet(idx)), 1);
           const pb = getPlayerWorldBounds();
           const dp = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
-          if (dp <= NEAR_R || pointInPlayer(wx, wy)) {
+          if (dp <= CLUSTER_R || pointInPlayer(wx, wy)) {
             pushCandidate({
               key: 'player_drop_pallet',
-              title: 'Empty Pallet',
-              subtitle: 'Holding in hands',
-              actionLabel: 'Set on Floor',
-              swatch: '#d97706',
+              kind: 'drop_pallet',
+              shortLabel: 'Drop Pallet',
               accent: '#f59e0b',
               getBounds: getPlayerWorldBounds,
               isValid: () => Boolean(state.player.carriedPallet),
@@ -2441,28 +2558,27 @@
             }, pointInPlayer(wx, wy) || dp === 0, 2, dp);
           }
         }
-        // 2. Holding a BOX on foot
+        // 2. Holding a BOX on foot (can stack on pallet, shelf in rack, load on jack, stage outbound, OR drop on floor!)
         else if (carriedBox) {
           const directDropPl = getPalletDropTargetAtPoint(wx, wy);
           for (const pl of state.pallets) {
             if (pl.location === 'CARRIED') continue;
             const env = getPalletEnvelope(pl);
             const pb = {
-              x: pl.x - PALLET_W * 0.5 - 6,
-              y: pl.y - Math.max(46, env.totalHeight + 24),
-              w: PALLET_W + 12,
-              h: Math.max(54, env.totalHeight + 34),
+              x: pl.x - PALLET_W * 0.5 - 4,
+              y: pl.y - Math.max(46, env.totalHeight + 20),
+              w: PALLET_W + 8,
+              h: Math.max(52, env.totalHeight + 28),
               cx: pl.x,
               cy: pl.y - 16,
             };
             const d = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
-            if (d <= NEAR_R || pl === directDropPl) {
+            if (d <= CLUSTER_R || pl === directDropPl) {
               pushCandidate({
                 key: `drop_pallet_${pl.id}`,
-                title: `Pallet #${pl.id}`,
-                subtitle: `${env.boxCount} boxes · ${env.totalWeight}kg`,
-                actionLabel: 'Stack Box',
-                swatch: '#d97706',
+                kind: 'pallet',
+                boxCount: env.boxCount,
+                shortLabel: `Pallet #${pl.id}`,
                 accent: '#f59e0b',
                 getBounds: () => getPalletWorldBounds(pl),
                 isValid: () => state.pallets.includes(pl) && Boolean(getActiveCarriedBox()),
@@ -2470,17 +2586,15 @@
               }, pl === directDropPl || d === 0, 1, d);
             }
           }
-          addNearbyRackSlots('Shelf Box', (idx, b) => queueOrExecute(b.cx, () => tryPlaceLooseBoxOnShelf(idx)), 2);
+          addNearbyRackSlots('Bay', (idx, b) => queueOrExecute(b.cx, () => tryPlaceLooseBoxOnShelf(idx)), 2);
 
           const jb = getJackWorldBounds();
           const dj = rectDistToPoint(jb.x, jb.y, jb.w, jb.h, wx, wy);
-          if (dj <= NEAR_R || pointInJackDropZone(wx, wy)) {
+          if (dj <= CLUSTER_R || pointInJackDropZone(wx, wy)) {
             pushCandidate({
               key: 'drop_jack',
-              title: 'Pallet Jack Forks',
-              subtitle: 'Load box onto forks',
-              actionLabel: 'Load Box',
-              swatch: '#f59e0b',
+              kind: 'jack',
+              shortLabel: 'On Jack',
               accent: '#f59e0b',
               getBounds: getJackWorldBounds,
               isValid: () => Boolean(getActiveCarriedBox()),
@@ -2490,34 +2604,50 @@
 
           const ob = getOutboundWorldBounds();
           const dob = rectDistToPoint(ob.x, ob.y, ob.w, ob.h, wx, wy);
-          if (dob <= NEAR_R || pointInOutbound(wx, wy)) {
+          if (dob <= CLUSTER_R || pointInOutbound(wx, wy)) {
             pushCandidate({
               key: 'drop_outbound',
-              title: 'Outbound Lane',
-              subtitle: 'Stage box for rush order',
-              actionLabel: 'Stage Box',
-              swatch: '#4ade80',
+              kind: 'outbound',
+              shortLabel: 'Outbound',
               accent: '#22c55e',
               getBounds: getOutboundWorldBounds,
               isValid: () => Boolean(getActiveCarriedBox()),
               execute: () => queueOrExecute(1100, tryPlaceOutbound),
             }, pointInOutbound(wx, wy) || dob === 0, 4, dob);
           }
+
+          // Tap worker or held box itself -> drop box cleanly onto the floor!
+          const pb = getPlayerWorldBounds();
+          const hb = getBoxWorldBounds(carriedBox);
+          const dDrop = Math.min(
+            rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy),
+            rectDistToPoint(hb.x, hb.y, hb.w, hb.h, wx, wy)
+          );
+          if (dDrop <= CLUSTER_R || pointInPlayer(wx, wy) || pointInHeldBox(wx, wy)) {
+            pushCandidate({
+              key: 'drop_held_box',
+              kind: 'drop_box',
+              sku: carriedBox.sku,
+              shortLabel: 'Drop Box',
+              accent: SKUS[carriedBox.sku].color,
+              getBounds: () => getBoxWorldBounds(carriedBox),
+              isValid: () => Boolean(getActiveCarriedBox()),
+              execute: () => dropHeldBoxToFloor(),
+            }, pointInPlayer(wx, wy) || pointInHeldBox(wx, wy) || dDrop === 0, 2, dDrop);
+          }
         }
         // 3. Driving Forklift (Pallets ONLY)
         else if (p.drivingForklift) {
           if (state.forklift.carriedPallet) {
-            addNearbyRackSlots('Rack Pallet', (idx, b) => queueOrExecute(b.cx, () => tryRackCarriedPallet(idx)), 1);
+            addNearbyRackSlots('Rack', (idx, b) => queueOrExecute(b.cx, () => tryRackCarriedPallet(idx)), 1);
             const fb = getForkliftWorldBounds();
             const df = rectDistToPoint(fb.x, fb.y, fb.w, fb.h, wx, wy);
-            if (df <= NEAR_R || pointInForklift(wx, wy)) {
+            if (df <= CLUSTER_R || pointInForklift(wx, wy)) {
               const cpl = state.forklift.carriedPallet;
               pushCandidate({
                 key: 'forklift_set_down',
-                title: `Carried Pallet #${cpl.id}`,
-                subtitle: 'Lower onto warehouse floor',
-                actionLabel: 'Set on Floor',
-                swatch: '#fbbf24',
+                kind: 'drop_pallet',
+                shortLabel: 'Set Down',
                 accent: '#f59e0b',
                 getBounds: () => getPalletWorldBounds(cpl),
                 isValid: () => state.player.drivingForklift && state.forklift.carriedPallet === cpl,
@@ -2530,14 +2660,13 @@
               if (pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
               const pb = getPalletWorldBounds(pl);
               const d = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
-              if (d <= NEAR_R || pl === directPl) {
+              if (d <= CLUSTER_R || pl === directPl) {
                 const env = getPalletEnvelope(pl);
                 pushCandidate({
                   key: `fl_lift_${pl.id}`,
-                  title: `Pallet #${pl.id}`,
-                  subtitle: `${env.boxCount} boxes · ${pl.location === 'SHELF' ? 'In Rack' : 'On Floor'}`,
-                  actionLabel: 'Lift Pallet',
-                  swatch: '#d97706',
+                  kind: 'pallet',
+                  boxCount: env.boxCount,
+                  shortLabel: `Pallet #${pl.id}`,
                   accent: '#f59e0b',
                   getBounds: () => getPalletWorldBounds(pl),
                   isValid: () => state.player.drivingForklift && !state.forklift.carriedPallet && state.pallets.includes(pl),
@@ -2547,13 +2676,11 @@
             }
             const fb = getForkliftWorldBounds();
             const df = rectDistToPoint(fb.x, fb.y, fb.w, fb.h, wx, wy);
-            if (df <= NEAR_R || pointInForklift(wx, wy)) {
+            if (df <= CLUSTER_R || pointInForklift(wx, wy)) {
               pushCandidate({
                 key: 'forklift_exit',
-                title: 'Forklift',
-                subtitle: 'Exit to lift individual boxes',
-                actionLabel: 'Hop Off',
-                swatch: '#facc15',
+                kind: 'forklift',
+                shortLabel: 'Hop Off',
                 accent: '#f59e0b',
                 getBounds: getForkliftWorldBounds,
                 isValid: () => state.player.drivingForklift && !state.forklift.carriedPallet,
@@ -2565,17 +2692,15 @@
         // 4. Pulling / pushing Pallet Jack
         else if (p.usingJack) {
           if (state.palletJack.carriedPallet) {
-            addNearbyRackSlots('Rack Pallet', (idx, b) => queueOrExecute(b.cx, () => tryRackCarriedPallet(idx)), 1);
+            addNearbyRackSlots('Rack', (idx, b) => queueOrExecute(b.cx, () => tryRackCarriedPallet(idx)), 1);
             const jpl = state.palletJack.carriedPallet;
             const pb = getPalletWorldBounds(jpl);
             const dpl = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
-            if (dpl <= NEAR_R || getPalletDropTargetAtPoint(wx, wy) === jpl) {
+            if (dpl <= CLUSTER_R || getPalletDropTargetAtPoint(wx, wy) === jpl) {
               pushCandidate({
                 key: `jack_lower_${jpl.id}`,
-                title: `Pallet #${jpl.id}`,
-                subtitle: 'On Pallet Jack forks',
-                actionLabel: 'Lower Pallet',
-                swatch: '#d97706',
+                kind: 'drop_pallet',
+                shortLabel: 'Lower',
                 accent: '#f59e0b',
                 getBounds: () => getPalletWorldBounds(jpl),
                 isValid: () => state.player.usingJack && state.palletJack.carriedPallet === jpl,
@@ -2588,14 +2713,13 @@
               if (pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
               const pb = getPalletWorldBounds(pl);
               const d = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
-              if (d <= NEAR_R || pl === directPl) {
+              if (d <= CLUSTER_R || pl === directPl) {
                 const env = getPalletEnvelope(pl);
                 pushCandidate({
                   key: `jack_lift_${pl.id}`,
-                  title: `Pallet #${pl.id}`,
-                  subtitle: `${env.boxCount} boxes · ${env.totalWeight}kg`,
-                  actionLabel: 'Lift Pallet',
-                  swatch: '#d97706',
+                  kind: 'pallet',
+                  boxCount: env.boxCount,
+                  shortLabel: `Pallet #${pl.id}`,
                   accent: '#f59e0b',
                   getBounds: () => getPalletWorldBounds(pl),
                   isValid: () => state.player.usingJack && !state.palletJack.carriedPallet && state.pallets.includes(pl),
@@ -2607,16 +2731,15 @@
 
           const pb = getPlayerWorldBounds();
           const jb = getJackWorldBounds();
-          const dp = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
-          const dj = rectDistToPoint(jb.x, jb.y, jb.w, jb.h, wx, wy);
-          const dRelease = Math.min(dp, dj);
-          if (dRelease <= NEAR_R || pointInPlayer(wx, wy) || pointInPalletJack(wx, wy)) {
+          const dRelease = Math.min(
+            rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy),
+            rectDistToPoint(jb.x, jb.y, jb.w, jb.h, wx, wy)
+          );
+          if (dRelease <= CLUSTER_R || pointInPlayer(wx, wy) || pointInPalletJack(wx, wy)) {
             pushCandidate({
               key: 'jack_release',
-              title: 'Pallet Jack',
-              subtitle: 'Let go to walk on foot',
-              actionLabel: 'Release Jack',
-              swatch: '#f59e0b',
+              kind: 'jack',
+              shortLabel: 'Release',
               accent: '#f59e0b',
               getBounds: getJackWorldBounds,
               isValid: () => state.player.usingJack,
@@ -2627,24 +2750,18 @@
         // 5. On foot, empty-handed
         else {
           const directBox = getBoxAtPoint(wx, wy);
-          // Check all pickable boxes (top-most first)
           for (let i = state.boxes.length - 1; i >= 0; i--) {
             const b = state.boxes[i];
             if (b.location === 'HELD' || b.location === 'FALLING') continue;
             const bb = getBoxWorldBounds(b);
             const d = rectDistToPoint(bb.x, bb.y, bb.w, bb.h, wx, wy);
-            if (d <= NEAR_R || b === directBox) {
+            if (d <= CLUSTER_R || b === directBox) {
               const sku = SKUS[b.sku];
-              const locText = b.location === 'PALLET' ? `On Pallet #${b.palletId}`
-                : b.location === 'SHELF' ? 'On Rack'
-                : b.location === 'JACK' ? 'On Jack'
-                : b.location === 'OUTBOUND' ? 'In Outbound' : 'On Floor';
               pushCandidate({
                 key: `box_${b.id}`,
-                title: `${sku.code} Box · ${b.weight}kg`,
-                subtitle: `${sku.name} (${b.w}×${b.h}) · ${locText}`,
-                actionLabel: 'Pick Up',
-                swatch: sku.color,
+                kind: 'box',
+                sku: b.sku,
+                shortLabel: `${sku.code} ${b.weight}kg`,
                 accent: sku.color,
                 getBounds: () => getBoxWorldBounds(b),
                 isValid: () => state.boxes.includes(b) && b.location !== 'HELD' && b.location !== 'FALLING',
@@ -2656,13 +2773,11 @@
           if (state.ownsForklift) {
             const fb = getForkliftWorldBounds();
             const df = rectDistToPoint(fb.x, fb.y, fb.w, fb.h, wx, wy);
-            if (df <= NEAR_R || pointInForklift(wx, wy)) {
+            if (df <= CLUSTER_R || pointInForklift(wx, wy)) {
               pushCandidate({
                 key: 'board_forklift',
-                title: 'Forklift',
-                subtitle: 'Lift, rack (T1–T3) & push pallets',
-                actionLabel: 'Board',
-                swatch: '#facc15',
+                kind: 'forklift',
+                shortLabel: 'Forklift',
                 accent: '#f59e0b',
                 getBounds: getForkliftWorldBounds,
                 isValid: () => state.ownsForklift && !state.player.drivingForklift,
@@ -2676,15 +2791,14 @@
             if (pl.location === 'CARRIED' || pl.location === 'FORKLIFT') continue;
             const pb = getPalletWorldBounds(pl);
             const d = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
-            if (d <= NEAR_R || pl === directPl) {
+            if (d <= CLUSTER_R || pl === directPl) {
               const cnt = getBoxesOnPallet(pl).length;
               pushCandidate({
                 key: `hand_pallet_${pl.id}`,
-                title: `Pallet #${pl.id}`,
-                subtitle: cnt === 0 ? 'Empty pallet (carry by hand)' : `${cnt} boxes (use Jack/Forklift)`,
-                actionLabel: 'Carry Pallet',
-                swatch: '#d97706',
-                accent: '#f59e0b',
+                kind: 'pallet',
+                boxCount: cnt,
+                shortLabel: `Pallet #${pl.id}`,
+                accent: '#d97706',
                 getBounds: () => getPalletWorldBounds(pl),
                 isValid: () => state.pallets.includes(pl),
                 execute: () => queueOrExecute(pl.x, () => tryGrabEmptyPalletByHand(pl)),
@@ -2694,16 +2808,15 @@
 
           const jb = getJackWorldBounds();
           const pb = getPlayerWorldBounds();
-          const dj = rectDistToPoint(jb.x, jb.y, jb.w, jb.h, wx, wy);
-          const dp = rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy);
-          const dGrab = Math.min(dj, dp);
-          if (dGrab <= NEAR_R || pointInPalletJack(wx, wy) || pointInPlayer(wx, wy)) {
+          const dGrab = Math.min(
+            rectDistToPoint(jb.x, jb.y, jb.w, jb.h, wx, wy),
+            rectDistToPoint(pb.x, pb.y, pb.w, pb.h, wx, wy)
+          );
+          if (dGrab <= CLUSTER_R || pointInPalletJack(wx, wy) || pointInPlayer(wx, wy)) {
             pushCandidate({
               key: 'grab_jack',
-              title: 'Pallet Jack',
-              subtitle: 'Haul loaded pallets smoothly',
-              actionLabel: 'Grab Jack',
-              swatch: '#f59e0b',
+              kind: 'jack',
+              shortLabel: 'Jack',
               accent: '#f59e0b',
               getBounds: getJackWorldBounds,
               isValid: () => !state.player.usingJack && !state.player.drivingForklift,
@@ -2712,8 +2825,6 @@
           }
         }
 
-        // Only open confirmation if at least one candidate was directly tapped!
-        // (Tapping open floor near an object still walks cleanly on 1 tap.)
         if (!found.some(item => item.exact)) return [];
 
         found.sort((a, b) => {
@@ -2729,11 +2840,17 @@
         if (!state.shiftActive) return;
         ensureAudio();
 
+        // Tapping the concrete floor strip below FLOOR_Y always walks cleanly past equipment/pallets!
+        if (wy > FLOOR_Y + 4) {
+          dismissFanMenu();
+          walkToFloor(wx);
+          return;
+        }
+
         const candidates = collectTapCandidates(wx, wy);
 
         if (candidates.length === 0) {
-          dismissConfirmMenu();
-          // Preserve helpful reminder when tapping a box while on Forklift or Pallet Jack
+          dismissFanMenu();
           const p = state.player;
           if (p.drivingForklift && !state.forklift.carriedPallet) {
             const clickedBox = getBoxAtPoint(wx, wy);
@@ -2757,16 +2874,15 @@
           return;
         }
 
-        // Fast double-tap shortcut: tapping the already-highlighted item confirms immediately!
-        if (state.confirmMenu) {
-          const cur = state.confirmMenu.candidates[state.confirmMenu.index];
-          if (cur && cur.key === candidates[0].key) {
-            confirmActiveSelection();
-            return;
-          }
+        // Single clear item -> execute immediately on 1 tap (no confirmation!)
+        if (candidates.length === 1) {
+          dismissFanMenu();
+          candidates[0].execute();
+          return;
         }
 
-        openConfirmMenu(candidates, wx, wy);
+        // 2+ items very closely clustered -> pop up radial fan-out bubble over the click point!
+        openFanMenu(candidates, wx, wy);
       }
 
       // ─── Shift Lifecycle & Penalties ───────────────────────────────────────
@@ -2788,7 +2904,7 @@
         state.dockWaitTick = 0;
         state.pendingAction = null;
         state.pendingTargetX = null;
-        dismissConfirmMenu();
+        dismissFanMenu();
         state.orders = [];
         state.activeOrderId = null;
         state.orderSpawnCooldown = FIRST_ORDER_DELAY;
@@ -2801,14 +2917,14 @@
           spawnInboundPalletShipment(3);
         }
 
-        setStatus(`Shift ${num}: Haul incoming pallets out of Inbound & rack them! Tap any item to highlight & confirm.`);
+        setStatus(`Shift ${num}: Haul incoming pallets out of Inbound & rack them! Tap your worker or Drop Box to set a box down.`);
         refreshHUD();
       }
 
       function endShift() {
         if (!state.shiftActive) return;
         state.shiftActive = false;
-        dismissConfirmMenu();
+        dismissFanMenu();
         state.pendingAction = null;
         state.pendingTargetX = null;
         state.player.hasTarget = false;
@@ -2987,6 +3103,11 @@
 
         const canDrop = Boolean(carriedBox || p.carriedPallet || (p.drivingForklift && state.forklift.carriedPallet));
         btnDrop.disabled = !state.shiftActive || !canDrop;
+        btnDrop.textContent = carriedBox
+          ? 'Drop Box'
+          : (p.carriedPallet ? 'Drop Pallet' : (p.drivingForklift && state.forklift.carriedPallet ? 'Set Down' : 'Drop'));
+        btnDrop.style.borderColor = (state.shiftActive && canDrop) ? 'var(--warning)' : '';
+        btnDrop.style.color = (state.shiftActive && canDrop) ? 'var(--warning)' : '';
         btnRecycle.style.display = (state.shiftActive && p.carriedPallet) ? 'inline-block' : 'none';
 
         if (state.manualDeliveryCooldown > 0) {
@@ -3033,7 +3154,7 @@
 
       btnDrop.addEventListener('click', () => {
         if (!state.shiftActive) return;
-        dismissConfirmMenu();
+        dismissFanMenu();
         const p = state.player;
         if (p.carriedPallet) {
           dropCarriedEmptyPallet();
@@ -3043,34 +3164,7 @@
           dropForkliftPalletToFloor();
           return;
         }
-        const carried = getActiveCarriedBox();
-        if (!carried) return;
-        releaseActiveCarriedBox();
-        carried.location = 'FLOOR';
-        carried.x = clamp(p.x + p.facing * (PLAYER_HALF_W + carried.w * 0.5 + 8), 56, WORLD_W - 56);
-        carried.y = FLOOR_Y - carried.h * 0.5;
-        p.disengagingIds.add(`box_${carried.id}`);
-        state.pendingAction = null;
-        state.pendingTargetX = null;
-        sfx.place();
-        setStatus(`Dropped ${SKUS[carried.sku].code} on the floor (blocks movement until moved!).`);
-        refreshHUD();
-      });
-
-      confirmPopover.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
-      });
-      btnConfirmOk.addEventListener('click', (e) => {
-        e.stopPropagation();
-        confirmActiveSelection();
-      });
-      btnConfirmNext.addEventListener('click', (e) => {
-        e.stopPropagation();
-        cycleConfirmSelection();
-      });
-      btnConfirmCancel.addEventListener('click', (e) => {
-        e.stopPropagation();
-        dismissConfirmMenu();
+        dropHeldBoxToFloor();
       });
 
       btnSound.addEventListener('click', () => {
@@ -3821,8 +3915,8 @@
           }
         }
 
-        // Screen-space Highlight Reticle + Connecting Leader Line for Tap Confirmation
-        drawConfirmOverlay(rect);
+        // Screen-space Radial Fan-Out Bubble Backdrop & Spokes (only when tightly clustered)
+        drawFanMenuOverlay(rect);
       }
 
       function worldToScreen(wx, wy) {
@@ -3832,190 +3926,83 @@
         };
       }
 
-      function rectOverlapArea(ax, ay, aw, ah, bx, by, bw, bh) {
-        const ox = Math.max(0, Math.min(ax + aw, bx + bw) - Math.max(ax, bx));
-        const oy = Math.max(0, Math.min(ay + ah, by + bh) - Math.max(ay, by));
-        return ox * oy;
-      }
-
-      function getWorkerBubbleScreenRect() {
-        const active = getActiveOrder();
-        if (!active) return null;
-        const p = state.player;
-        const anchorY = p.drivingForklift ? FLOOR_Y - 122 : p.y - 68;
-        const bw = Math.max(106, active.items.length * 36 + 24);
-        const bh = 54;
-        const tl = worldToScreen(p.x - bw * 0.5, anchorY - bh);
-        const br = worldToScreen(p.x + bw * 0.5, anchorY + 8);
-        return {
-          x: tl.x - 10,
-          y: tl.y - 10,
-          w: (br.x - tl.x) + 20,
-          h: (br.y - tl.y) + 20,
-        };
-      }
-
-      function clampPointToRectPerimeter(rx, ry, rw, rh, toX, toY) {
-        const cx = rx + rw * 0.5;
-        const cy = ry + rh * 0.5;
-        const dx = toX - cx;
-        const dy = toY - cy;
-        if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return { x: cx, y: ry };
-        const hw = Math.max(1, rw * 0.5);
-        const hh = Math.max(1, rh * 0.5);
-        const t = 1 / Math.max(Math.abs(dx) / hw, Math.abs(dy) / hh);
-        return { x: cx + dx * t, y: cy + dy * t };
-      }
-
-      function computeConfirmCardLayout(worldBounds, viewW, viewH) {
-        const tl = worldToScreen(worldBounds.x, worldBounds.y);
-        const br = worldToScreen(worldBounds.x + worldBounds.w, worldBounds.y + worldBounds.h);
-        const sx = tl.x;
-        const sy = tl.y;
-        const sw = Math.max(18, br.x - tl.x);
-        const sh = Math.max(18, br.y - tl.y);
-        const scx = sx + sw * 0.5;
-        const scy = sy + sh * 0.5;
-
-        const cardW = 214;
-        const cardH = Math.max(76, confirmPopover.offsetHeight || 88);
-        const pad = 8;
-
-        const targetInflated = { x: sx - 18, y: sy - 18, w: sw + 36, h: sh + 36 };
-        const bubbleRect = getWorkerBubbleScreenRect();
-
-        // Candidate positions: near the item, cleanly offset away from it and the worker's overhead bubble
-        const rawSpots = [
-          { x: sx + sw + 28, y: sy - cardH - 18 },
-          { x: sx - cardW - 28, y: sy - cardH - 18 },
-          { x: scx - cardW * 0.5, y: sy - cardH - 42 },
-          { x: sx + sw + 34, y: scy - cardH * 0.5 },
-          { x: sx - cardW - 34, y: scy - cardH * 0.5 },
-          { x: scx + 62, y: 12 },
-          { x: scx - cardW - 62, y: 12 },
-          { x: scx - cardW * 0.5, y: sy + sh + 26 },
-        ];
-
-        let best = null;
-        let bestScore = Infinity;
-
-        for (const spot of rawSpots) {
-          const cx = clamp(spot.x, pad, Math.max(pad, viewW - cardW - pad));
-          const cy = clamp(spot.y, pad, Math.max(pad, viewH - cardH - pad));
-          const cardMidX = cx + cardW * 0.5;
-          const cardMidY = cy + cardH * 0.5;
-
-          const hitTarget = rectOverlapArea(cx, cy, cardW, cardH, targetInflated.x, targetInflated.y, targetInflated.w, targetInflated.h);
-          const hitBubble = bubbleRect
-            ? rectOverlapArea(cx, cy, cardW, cardH, bubbleRect.x, bubbleRect.y, bubbleRect.w, bubbleRect.h)
-            : 0;
-          const dist = Math.hypot(cardMidX - scx, cardMidY - scy);
-          // Prefer a readable leader line (~95–190px): not cramped on top, not way across the screen
-          const distPenalty = dist < 75 ? (75 - dist) * 6 : (dist > 220 ? (dist - 220) * 1.4 : Math.abs(dist - 135) * 0.2);
-          const lowFloorPenalty = cy > viewH * 0.62 ? (cy - viewH * 0.62) * 1.1 : 0;
-
-          const score = hitTarget * 120 + hitBubble * 90 + distPenalty + lowFloorPenalty;
-          if (score < bestScore) {
-            bestScore = score;
-            best = { cardX: cx, cardY: cy, cardW, cardH };
-          }
-        }
-
-        return {
-          ...best,
-          targetRect: { sx, sy, sw, sh, scx, scy },
-        };
-      }
-
-      function drawConfirmOverlay(rect) {
-        const cm = state.confirmMenu;
-        if (!cm || !state.shiftActive) return;
-        const cand = cm.candidates[cm.index];
-        if (!cand || !cand.isValid()) {
-          dismissConfirmMenu();
+      function drawFanMenuOverlay(rect) {
+        const fm = state.fanMenu;
+        if (!fm || !state.shiftActive) return;
+        if (!fm.candidates.some(c => c.isValid())) {
+          dismissFanMenu();
           return;
         }
 
-        const layout = computeConfirmCardLayout(cand.getBounds(), rect.width, rect.height);
-        confirmPopover.style.left = `${Math.round(layout.cardX)}px`;
-        confirmPopover.style.top = `${Math.round(layout.cardY)}px`;
+        const layout = positionFanMenuNodes(rect);
+        if (!layout) return;
 
-        const tr = layout.targetRect;
-        const accent = cand.accent || '#38bdf8';
-        const pulse = 0.65 + Math.sin(state.clockPulse * 7) * 0.35;
-
-        const cardMidX = layout.cardX + layout.cardW * 0.5;
-        const cardMidY = layout.cardY + layout.cardH * 0.5;
-        const fromPt = clampPointToRectPerimeter(tr.sx - 4, tr.sy - 4, tr.sw + 8, tr.sh + 8, cardMidX, cardMidY);
-        const toPt = clampPointToRectPerimeter(layout.cardX, layout.cardY, layout.cardW, layout.cardH, tr.scx, tr.scy);
-
-        // Sleek elbow midpoint for the connecting leader line
-        const elbowX = fromPt.x + (toPt.x - fromPt.x) * 0.42;
-        const elbowY = toPt.y;
-
+        const isLight = document.documentElement.classList.contains('light');
         ctx.save();
 
-        // 1. Highlight wash & pulsing outline around exact target item
-        ctx.fillStyle = accent;
-        ctx.globalAlpha = 0.14 + pulse * 0.08;
-        drawRoundRect(tr.sx - 4, tr.sy - 4, tr.sw + 8, tr.sh + 8, 7);
-        ctx.fill();
+        // 1. Highlight the hovered world item (if hovering an icon in the fan)
+        if (fm.hoverIndex >= 0 && fm.hoverIndex < fm.candidates.length) {
+          const hc = fm.candidates[fm.hoverIndex];
+          if (hc && hc.isValid()) {
+            const wb = hc.getBounds();
+            const tl = worldToScreen(wb.x, wb.y);
+            const br = worldToScreen(wb.x + wb.w, wb.y + wb.h);
+            const sw = Math.max(16, br.x - tl.x);
+            const sh = Math.max(16, br.y - tl.y);
+            const accent = hc.accent || '#38bdf8';
+            ctx.fillStyle = accent;
+            ctx.globalAlpha = 0.20;
+            drawRoundRect(tl.x - 4, tl.y - 4, sw + 8, sh + 8, 7);
+            ctx.fill();
+            ctx.globalAlpha = 0.95;
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+            ctx.lineWidth = 4;
+            drawRoundRect(tl.x - 4, tl.y - 4, sw + 8, sh + 8, 7);
+            ctx.stroke();
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 2.2;
+            drawRoundRect(tl.x - 4, tl.y - 4, sw + 8, sh + 8, 7);
+            ctx.stroke();
+          }
+        }
 
-        ctx.globalAlpha = 0.92;
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
-        ctx.lineWidth = 4.5;
-        drawRoundRect(tr.sx - 4, tr.sy - 4, tr.sw + 8, tr.sh + 8, 7);
-        ctx.stroke();
-
-        ctx.strokeStyle = accent;
-        ctx.lineWidth = 2.4;
-        drawRoundRect(tr.sx - 4, tr.sy - 4, tr.sw + 8, tr.sh + 8, 7);
-        ctx.stroke();
-
-        // Corner reticle brackets for crisp focus in dense piles
-        const brk = Math.min(9, Math.max(5, Math.min(tr.sw, tr.sh) * 0.25));
-        const rx1 = tr.sx - 7, ry1 = tr.sy - 7, rx2 = tr.sx + tr.sw + 7, ry2 = tr.sy + tr.sh + 7;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
+        // 2. Soft translucent fan pop-up bubble halo centered over the click point
+        const bubbleR = layout.radius + 36;
+        const arcStart = layout.flipDown ? -0.08 * Math.PI : 0.92 * Math.PI;
+        const arcEnd = layout.flipDown ? 1.08 * Math.PI : 2.08 * Math.PI;
+        ctx.globalAlpha = 1;
         ctx.beginPath();
-        ctx.moveTo(rx1, ry1 + brk); ctx.lineTo(rx1, ry1); ctx.lineTo(rx1 + brk, ry1);
-        ctx.moveTo(rx2 - brk, ry1); ctx.lineTo(rx2, ry1); ctx.lineTo(rx2, ry1 + brk);
-        ctx.moveTo(rx1, ry2 - brk); ctx.lineTo(rx1, ry2); ctx.lineTo(rx1 + brk, ry2);
-        ctx.moveTo(rx2 - brk, ry2); ctx.lineTo(rx2, ry2); ctx.lineTo(rx2, ry2 - brk);
+        ctx.arc(layout.ax, layout.ay, bubbleR, arcStart, arcEnd);
+        ctx.arc(layout.ax, layout.ay, 16, arcEnd, arcStart, true);
+        ctx.closePath();
+        ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(15, 23, 42, 0.62)';
+        ctx.fill();
+        ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(148, 163, 184, 0.34)';
+        ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        // 2. Connecting leader line (dark contrast halo + bright foreground stroke)
+        // 3. Radial spokes from the click point out to each fanned item bubble
         ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
+        layout.spots.forEach((sp, i) => {
+          const cand = fm.candidates[i];
+          const isHover = fm.hoverIndex === i;
+          ctx.beginPath();
+          ctx.moveTo(layout.ax, layout.ay);
+          ctx.lineTo(sp.x, sp.y);
+          ctx.strokeStyle = isHover
+            ? (cand.accent || '#38bdf8')
+            : (isLight ? 'rgba(15, 23, 42, 0.25)' : 'rgba(226, 232, 240, 0.35)');
+          ctx.lineWidth = isHover ? 3 : 1.8;
+          ctx.stroke();
+        });
+
+        // Subtle pulse ring around the click point
+        const pulse = 1 + Math.sin(state.clockPulse * 7) * 0.12;
         ctx.beginPath();
-        ctx.moveTo(fromPt.x, fromPt.y);
-        ctx.quadraticCurveTo(elbowX, elbowY, toPt.x, toPt.y);
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.82)';
-        ctx.lineWidth = 5;
+        ctx.arc(layout.ax, layout.ay, 16 * pulse, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+        ctx.lineWidth = 1.6;
         ctx.stroke();
-
-        ctx.beginPath();
-        ctx.moveTo(fromPt.x, fromPt.y);
-        ctx.quadraticCurveTo(elbowX, elbowY, toPt.x, toPt.y);
-        ctx.strokeStyle = accent;
-        ctx.lineWidth = 2.4;
-        ctx.stroke();
-
-        // Anchor bullseye dot on highlighted item
-        ctx.beginPath();
-        ctx.arc(fromPt.x, fromPt.y, 5, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(fromPt.x, fromPt.y, 3.3, 0, Math.PI * 2);
-        ctx.fillStyle = accent;
-        ctx.fill();
-
-        // Terminal dot where leader line meets confirmation card
-        ctx.beginPath();
-        ctx.arc(toPt.x, toPt.y, 3.6, 0, Math.PI * 2);
-        ctx.fillStyle = accent;
-        ctx.fill();
 
         ctx.restore();
       }
